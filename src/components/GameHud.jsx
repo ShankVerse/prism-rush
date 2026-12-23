@@ -21,6 +21,8 @@ export function GameHud({
   rhythmBpm,
   beatStreak,
   clutchActive,
+  ghostTargetScore,
+  ghostLabel,
 }) {
   const showLives = mode === 'survival' || mode === 'one_life';
   const maxLives = mode === 'one_life' ? 1 : 3;
@@ -149,6 +151,27 @@ export function GameHud({
           />
         </div>
       </div>
+
+      {ghostTargetScore > 0 && (
+        <div className="ghost-pace-wrap">
+          <div className="fever-meta">
+            <span>
+              Ghost Pace vs <strong>{ghostLabel}</strong>
+            </span>
+            <span className={score >= ghostTargetScore ? 'pace-ahead' : ''}>
+              {score >= ghostTargetScore
+                ? `+${(score - ghostTargetScore).toLocaleString()} AHEAD`
+                : `${(score - ghostTargetScore).toLocaleString()}`}
+            </span>
+          </div>
+          <div className="fever-track">
+            <div
+              className="ghost-fill"
+              style={{ width: `${Math.min(100, (score / Math.max(1, ghostTargetScore)) * 100)}%` }}
+            />
+          </div>
+        </div>
+      )}
     </>
   );
 }

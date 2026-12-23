@@ -1,5 +1,5 @@
 import React from 'react';
-import { Award, Play, RotateCcw, Trophy } from 'lucide-react';
+import { Award, Play, RotateCcw, Trophy, Share2, Swords } from 'lucide-react';
 import { PrismGlyph } from './PrismIcon.jsx';
 import { ParticleCanvas } from './ParticleCanvas.jsx';
 import { GlassButton } from './ui/GlassButton.jsx';
@@ -27,6 +27,9 @@ export function PrismGrid({
   reducedMotion,
   activeEventId,
   weakPointCell,
+  chestProgress,
+  onCopyShare,
+  onCopyDuelLink,
 }) {
   const isRotated = activeEventId === 'grid_rotation';
   const isDistorted = activeEventId === 'color_distortion';
@@ -195,14 +198,49 @@ export function PrismGrid({
             </div>
           )}
 
+          {lastResult?.highlights?.length > 0 && (
+            <div className="unlock-toast-list">
+              {lastResult.highlights.slice(0, 3).map((hl, i) => (
+                <span key={i} className="legend-chip">
+                  {hl}
+                </span>
+              ))}
+            </div>
+          )}
+
+          {mode !== 'practice' && (
+            <div className="next-unlock-wrap">
+              <div className="fever-meta">
+                <span>Next Reward Chest</span>
+                <span>{Math.min(100, chestProgress || 0)}%</span>
+              </div>
+              <div className="fever-track">
+                <div
+                  className="fever-fill active"
+                  style={{ width: `${Math.min(100, chestProgress || 0)}%` }}
+                />
+              </div>
+            </div>
+          )}
+
           <div className="btn-row">
             <GlassButton variant="primary" onClick={() => onStart(mode)}>
               <RotateCcw size={16} aria-hidden="true" />
               <span>Play Again</span>
             </GlassButton>
+            <GlassButton variant="secondary" onClick={onCopyShare}>
+              <Share2 size={15} aria-hidden="true" />
+              <span>Copy Result</span>
+            </GlassButton>
+            {lastResult?.scoreId && (
+              <GlassButton variant="secondary" onClick={onCopyDuelLink}>
+                <Swords size={15} aria-hidden="true" />
+                <span>Duel Link</span>
+              </GlassButton>
+            )}
             <GlassButton variant="secondary" onClick={onOpenProfile}>
               <Award size={16} aria-hidden="true" />
-              <span>View Badges</span>
+              <span>Badges</span>
             </GlassButton>
           </div>
         </div>

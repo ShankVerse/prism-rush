@@ -10,6 +10,7 @@ import {
   Diamond,
   SlidersHorizontal,
   HelpCircle,
+  BookOpen,
 } from 'lucide-react';
 import { api } from './utils/api.js';
 import { sound } from './utils/audio.js';
@@ -33,6 +34,7 @@ import { GameHud } from './components/GameHud.jsx';
 import { PrismGrid } from './components/PrismGrid.jsx';
 import { LeaderboardPanel } from './components/LeaderboardPanel.jsx';
 import { ProfileModal } from './components/ProfileModal.jsx';
+import { CollectionModal } from './components/CollectionModal.jsx';
 import { TutorialOverlay } from './components/TutorialOverlay.jsx';
 import { GlassPanel } from './components/ui/GlassPanel.jsx';
 import { GlassButton } from './components/ui/GlassButton.jsx';
@@ -47,12 +49,17 @@ export default function App() {
   const [mode, setMode] = useState('blitz');
   const [blitzDuration, setBlitzDuration] = useState(60000);
   const [rhythmDiff, setRhythmDiff] = useState('groove');
+
   const [lbMode, setLbMode] = useState('blitz');
+  const [timeframe, setTimeframe] = useState('all');
+  const [countryFilter, setCountryFilter] = useState('ALL');
+  const [friendsFilter, setFriendsFilter] = useState('');
   const [leaderboard, setLeaderboard] = useState([]);
   const [activity, setActivity] = useState([]);
   const [lbLoading, setLbLoading] = useState(true);
 
   const [profileOpen, setProfileOpen] = useState(false);
+  const [collectionOpen, setCollectionOpen] = useState(false);
   const [tutorialOpen, setTutorialOpen] = useState(() => {
     try {
       return !localStorage.getItem(TUTORIAL_STORAGE_KEY);
@@ -62,6 +69,7 @@ export default function App() {
   });
   const [toast, setToast] = useState('');
 
+  const [activeDuel, setActiveDuel] = useState(null);
   const [phase, setPhase] = useState('idle');
   const [score, setScore] = useState(0);
   const [combo, setCombo] = useState(0);
@@ -84,6 +92,7 @@ export default function App() {
   const [puzzleObjState, setPuzzleObjState] = useState(null);
   const [puzzleProgress, setPuzzleProgress] = useState(0);
   const [beatStreak, setBeatStreak] = useState(0);
+  const [ghostTargetScore, setGhostTargetScore] = useState(0);
 
   const particleRef = useRef(null);
 
@@ -95,6 +104,7 @@ export default function App() {
     maxCombo: 0,
     hits: 0,
     misses: 0,
+    perfectHits: 0,
     lives: 3,
     timeLeftMs: 60000,
     elapsedMs: 0,
@@ -106,6 +116,7 @@ export default function App() {
     nextPrismId: 1,
     nextEffectId: 1,
     rng: Math.random,
+    activeSeed: null,
     lastTick: 0,
     submitted: false,
     prevSpecial: null,
@@ -121,13 +132,18 @@ export default function App() {
     beatStreak: 0,
     adaptiveScale: 1.0,
     avgReactionMs: 700,
+    encountered: new Set(),
+    highlights: [],
+    ghostTimeline: [],
+    lastGhostSampleMs: 0,
+    isPortalRun: false,
   });
 
   const toastTimerRef = useRef(null);
   const showToast = useCallback((msg) => {
     setToast(msg);
     if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
-    toastTimerRef.current = setTimeout(() => setToast(''), 2600);
+    toastTimerRef.current = setTimeout(() => setToast(''), 2800);
   }, []);
 
   const closeTutorial = useCallback(() => {
@@ -139,27 +155,40 @@ export default function App() {
     }
   }, []);
 
-  const refreshLeaderboard = useCallback(async (targetMode) => {
-    const queryMode = targetMode === 'practice' ? 'blitz' : targetMode;
-    setLbLoading(true);
-    try {
-      const [lb, act] = await Promise.all([
-        api.getLeaderboard(queryMode, 15),
-        api.getActivity(8),
-      ]);
-      setLeaderboard(lb.entries || []);
-      setActivity(act.items || []);
-    } catch {
-      // ignore transient errors
-    } finally {
-      setLbLoading(false);
-    }
-  }, []);
+  const refreshLeaderboard = useCallback(
+    async (targetMode, tf = timeframe, ctry = countryFilter, fr = friendsFilter) => {
+      const queryMode = targetMode === 'practice' ? 'blitz' : targetMode;
+      setLbLoading(true);
+      try {
+        const [lb, act] = await Promise.all([
+          api.getLeaderboard({
+            mode: queryMode,
+            limit: 15,
+            timeframe: tf,
+            country: ctry,
+            friends: fr,
+          }),
+          api.getActivity(8),
+        ]);
+        setLeaderboard(lb.entries || []);
+        setActivity(act.items || []);
+      } catch {
+        // ignore transient errors
+      } finally {
+        setLbLoading(false);
+      }
+    },
+    [countryFilter, friendsFilter, timeframe]
+  );
 
+  // Bootstrap player, health, daily seed, leaderboard & optional ?rival=<scoreId> duel
   useEffect(() => {
     let cancelled = false;
     async function init() {
       try {
+        const params = new URLSearchParams(window.location.search);
+        const rivalId = params.get('rival');
+
         const savedHandle = localStorage.getItem(PLAYER_STORAGE_KEY) || 'Guest Prism';
         const [healthRes, playerRes] = await Promise.all([
           api.health(),
@@ -176,6 +205,18 @@ export default function App() {
 
         const dailyRes = await api.getDaily(playerRes.player.id);
         if (!cancelled) setDailyMeta(dailyRes);
+
+        if (rivalId) {
+          const duelRes = await api.getDuel(rivalId).catch(() => null);
+          if (!cancelled && duelRes) {
+            setActiveDuel(duelRes);
+            if (['blitz', 'survival', 'daily', 'one_life', 'puzzle', 'rhythm'].includes(duelRes.mode)) {
+              setMode(duelRes.mode);
+              setLbMode(duelRes.mode);
+            }
+            showToast(`Rival Duel loaded vs ${duelRes.rival.handle} (${duelRes.targetScore} pts)`);
+          }
+        }
       } catch (err) {
         if (!cancelled) showToast(`Server sync issue: ${err.message}`);
       }
@@ -189,8 +230,8 @@ export default function App() {
   }, [refreshLeaderboard, showToast]);
 
   useEffect(() => {
-    refreshLeaderboard(lbMode);
-  }, [lbMode, refreshLeaderboard]);
+    refreshLeaderboard(lbMode, timeframe, countryFilter, friendsFilter);
+  }, [countryFilter, friendsFilter, lbMode, refreshLeaderboard, timeframe]);
 
   const spawnEffect = useCallback((cell, text, tone = 'hit', withBurst = false) => {
     const id = gameRef.current.nextEffectId++;
@@ -217,7 +258,12 @@ export default function App() {
 
       const attempts = snapshot.hits + snapshot.misses;
       const accuracy = attempts > 0 ? Number(((snapshot.hits / attempts) * 100).toFixed(1)) : 100;
+      const finalHighlights = snapshot.highlights.slice(0, 4);
+      if (snapshot.maxCombo >= 10) finalHighlights.unshift(`${snapshot.maxCombo}x Max Combo`);
+      if (snapshot.perfectHits >= 5) finalHighlights.push(`${snapshot.perfectHits} Perfect Hits`);
+
       setLastResult({
+        scoreId: null,
         score: snapshot.score,
         maxCombo: snapshot.maxCombo,
         hits: snapshot.hits,
@@ -227,9 +273,9 @@ export default function App() {
         isPersonalBest: false,
         rank: null,
         newlyUnlocked: [],
+        highlights: finalHighlights.slice(0, 4),
       });
 
-      // Adaptive Practice never affects leaderboards or database
       if (!player || snapshot.mode === 'practice') {
         sound.playGameOver(false);
         return;
@@ -244,11 +290,18 @@ export default function App() {
           maxCombo: snapshot.maxCombo,
           prismsHit: snapshot.hits,
           misses: snapshot.misses,
+          perfectHits: snapshot.perfectHits,
           accuracy,
           feverCount: snapshot.feverCount,
           durationMs: Math.round(snapshot.elapsedMs),
+          seedUsed: snapshot.activeSeed,
+          ghostTimeline: snapshot.ghostTimeline,
+          highlights: finalHighlights.slice(0, 6),
+          encountered: Array.from(snapshot.encountered),
+          isPortalRun: snapshot.isPortalRun,
         });
         setLastResult({
+          scoreId: res.scoreId,
           score: snapshot.score,
           maxCombo: snapshot.maxCombo,
           hits: snapshot.hits,
@@ -258,8 +311,14 @@ export default function App() {
           isPersonalBest: res.isPersonalBest,
           rank: res.rank,
           newlyUnlocked: res.newlyUnlocked || [],
+          highlights: finalHighlights.slice(0, 4),
+          xpGain: res.xpGain,
+          shardsEarned: res.shardsEarned,
         });
-        if (res.stats) setStats(res.stats);
+        if (res.stats) {
+          setStats(res.stats);
+          setPlayer(res.stats.player);
+        }
         setLbMode(snapshot.mode);
         setLeaderboard(res.leaderboard || []);
         const [actRes, dailyRes, healthRes] = await Promise.all([
@@ -276,7 +335,7 @@ export default function App() {
           sound.playGameOver(res.isPersonalBest);
         }
         if (res.isPersonalBest) {
-          showToast('New Personal Best saved to SQLite!');
+          showToast(`New PB! +${res.xpGain} XP · +${res.shardsEarned} Shards`);
         }
       } catch (err) {
         showToast(`Could not save score: ${err.message}`);
@@ -319,7 +378,6 @@ export default function App() {
       kind = 'void';
     }
 
-    // Evolution tier scales with combo & progression
     let tier = 0;
     if (kind !== 'void') {
       const evoRoll = g.rng();
@@ -352,26 +410,44 @@ export default function App() {
     });
   }, []);
 
-  const syncHudFromRef = useCallback((now) => {
-    const g = gameRef.current;
-    setScore(g.score);
-    setCombo(g.combo);
-    setMaxCombo(g.maxCombo);
-    setHits(g.hits);
-    setMisses(g.misses);
-    setLives(g.lives);
-    setTimeLeftMs(Math.max(0, g.timeLeftMs));
-    setFeverCharge(g.feverCharge);
-    setFeverTimeLeft(Math.max(0, g.feverTimeLeft));
-    setFeverActive(g.feverTimeLeft > 0);
-    setPrisms([...g.prisms]);
-    setBossState(g.boss ? { ...g.boss } : null);
-    setActiveEventState(g.activeEvent ? { ...g.activeEvent } : null);
-    setPuzzleObjState(g.puzzleObj ? { ...g.puzzleObj } : null);
-    setPuzzleProgress(g.puzzleProg);
-    setBeatStreak(g.beatStreak);
-    setNowTs(now);
-  }, []);
+  const syncHudFromRef = useCallback(
+    (now) => {
+      const g = gameRef.current;
+      setScore(g.score);
+      setCombo(g.combo);
+      setMaxCombo(g.maxCombo);
+      setHits(g.hits);
+      setMisses(g.misses);
+      setLives(g.lives);
+      setTimeLeftMs(Math.max(0, g.timeLeftMs));
+      setFeverCharge(g.feverCharge);
+      setFeverTimeLeft(Math.max(0, g.feverTimeLeft));
+      setFeverActive(g.feverTimeLeft > 0);
+      setPrisms([...g.prisms]);
+      setBossState(g.boss ? { ...g.boss } : null);
+      setActiveEventState(g.activeEvent ? { ...g.activeEvent } : null);
+      setPuzzleObjState(g.puzzleObj ? { ...g.puzzleObj } : null);
+      setPuzzleProgress(g.puzzleProg);
+      setBeatStreak(g.beatStreak);
+      setNowTs(now);
+
+      // Update live ghost target
+      if (activeDuel?.ghostTimeline?.length > 0) {
+        let latest = 0;
+        for (const pt of activeDuel.ghostTimeline) {
+          if (pt.t <= g.elapsedMs) latest = pt.s;
+        }
+        setGhostTargetScore(latest || activeDuel.targetScore);
+      } else {
+        const pb =
+          g.mode === 'daily'
+            ? stats?.totals?.dailyBestToday || 0
+            : stats?.modeBests?.[g.mode] || 0;
+        setGhostTargetScore(pb);
+      }
+    },
+    [activeDuel, stats]
+  );
 
   const triggerDynamicEvent = useCallback(() => {
     const g = gameRef.current;
@@ -406,12 +482,12 @@ export default function App() {
       phase: g.bossWaveIdx,
       weakPointCell,
     };
+    g.encountered.add(g.bossWaveIdx === 1 ? 'boss_sentinel' : 'boss_weaver');
     sound.setBossIntensity(true);
     sound.playEventBanner();
     showToast(`BOSS WAVE: ${def.name}! Hit glowing weak-point!`);
   }, [showToast]);
 
-  // Main 60fps requestAnimationFrame loop
   useEffect(() => {
     let rafId = 0;
     const loop = () => {
@@ -422,12 +498,16 @@ export default function App() {
         g.lastTick = now;
         g.elapsedMs += dt;
 
-        // Fever countdown
+        // Sample compact ghost timeline every 2s
+        if (g.elapsedMs - g.lastGhostSampleMs >= 2000 && g.ghostTimeline.length < 55) {
+          g.lastGhostSampleMs = g.elapsedMs;
+          g.ghostTimeline.push({ t: Math.round(g.elapsedMs), s: g.score });
+        }
+
         if (g.feverTimeLeft > 0) {
           g.feverTimeLeft = Math.max(0, g.feverTimeLeft - dt);
         }
 
-        // Dynamic Event countdown & scheduler
         if (g.activeEvent) {
           g.activeEvent.remainingMs = Math.max(0, g.activeEvent.remainingMs - dt);
           if (g.activeEvent.remainingMs <= 0) {
@@ -441,7 +521,6 @@ export default function App() {
           }
         }
 
-        // Timed modes countdown
         if (g.mode === 'blitz' || g.mode === 'daily' || g.mode === 'puzzle' || g.mode === 'rhythm') {
           g.timeLeftMs = Math.max(0, g.timeLeftMs - dt);
           if (g.timeLeftMs <= 0) {
@@ -453,7 +532,6 @@ export default function App() {
           }
         }
 
-        // Expire old prisms
         const remaining = [];
         for (const p of g.prisms) {
           if (now - p.spawnAt >= p.ttl) {
@@ -483,7 +561,6 @@ export default function App() {
         }
         g.prisms = remaining;
 
-        // Adaptive / Rhythm / Standard spawn interval
         const progress = Math.min(1, g.elapsedMs / 55000);
         let interval =
           g.feverTimeLeft > 0
@@ -520,7 +597,7 @@ export default function App() {
   }, [finalizeRun, spawnEffect, spawnPrism, syncHudFromRef, triggerDynamicEvent]);
 
   const startGame = useCallback(
-    (targetMode = mode) => {
+    (targetMode = mode, { isPortalRun = false } = {}) => {
       sound.stopAllLoops();
       sound.ensureContext();
       sound.playStart();
@@ -528,7 +605,15 @@ export default function App() {
 
       const g = gameRef.current;
       const now = Date.now();
-      const seed = dailyMeta?.seed ?? 20261223;
+      const baseSeed = activeDuel?.seed || (dailyMeta?.seed ?? 20261223);
+      const runSeed = isPortalRun
+        ? baseSeed + 7777
+        : targetMode === 'daily' || activeDuel
+        ? baseSeed
+        : targetMode === 'puzzle' || targetMode === 'rhythm'
+        ? baseSeed + targetMode.length * 97
+        : Math.floor(Math.random() * 100000000);
+
       const rhythmPreset = RHYTHM_DIFFICULTIES.find((d) => d.id === rhythmDiff) || RHYTHM_DIFFICULTIES[1];
 
       const startDuration =
@@ -545,6 +630,7 @@ export default function App() {
       g.maxCombo = 0;
       g.hits = 0;
       g.misses = 0;
+      g.perfectHits = 0;
       g.lives = targetMode === 'one_life' ? 1 : 3;
       g.timeLeftMs = startDuration;
       g.elapsedMs = 0;
@@ -553,11 +639,10 @@ export default function App() {
       g.feverCount = 0;
       g.prisms = [];
       g.spawnAcc = 0;
+      g.activeSeed = runSeed;
       g.rng =
-        targetMode === 'daily'
-          ? createSeededRandom(seed)
-          : targetMode === 'puzzle' || targetMode === 'rhythm'
-          ? createSeededRandom(seed + targetMode.length * 97)
+        targetMode === 'daily' || targetMode === 'puzzle' || targetMode === 'rhythm' || activeDuel || isPortalRun
+          ? createSeededRandom(runSeed)
           : Math.random;
       g.lastTick = now;
       g.submitted = false;
@@ -573,6 +658,11 @@ export default function App() {
       g.rhythmBpm = rhythmPreset.bpm;
       g.beatStreak = 0;
       g.adaptiveScale = 1.0;
+      g.encountered = new Set();
+      g.highlights = isPortalRun ? ['Mystery Portal Run'] : [];
+      g.ghostTimeline = [{ t: 0, s: 0 }];
+      g.lastGhostSampleMs = 0;
+      g.isPortalRun = isPortalRun;
 
       if (targetMode === 'rhythm') {
         sound.startRhythmPulse(rhythmPreset.bpm);
@@ -588,7 +678,7 @@ export default function App() {
       spawnPrism(now + 10);
       syncHudFromRef(now);
     },
-    [blitzDuration, dailyMeta, mode, rhythmDiff, spawnPrism, syncHudFromRef]
+    [activeDuel, blitzDuration, dailyMeta, mode, rhythmDiff, spawnPrism, syncHudFromRef]
   );
 
   const togglePause = useCallback(() => {
@@ -614,8 +704,12 @@ export default function App() {
       const timing = chainDepth > 0 ? { label: 'CHAIN', mult: 1.0, tone: 'echo', feverBonus: 2 } : evaluateHitTiming(lifeRatio);
       const evoDef = EVOLUTION_TIERS[hitPrism.tier || 0];
 
+      g.encountered.add(hitPrism.kind);
+      if (hitPrism.tier > 0) g.encountered.add(`evo_${hitPrism.tier}`);
+
       g.hits += 1;
       g.combo += 1;
+      if (timing.label === 'PERFECT') g.perfectHits += 1;
       if (g.combo > g.maxCombo) g.maxCombo = g.combo;
       if (g.mode === 'rhythm') g.beatStreak += 1;
 
@@ -646,7 +740,6 @@ export default function App() {
       );
       g.score += totalPoints;
 
-      // Time bonuses
       if (hitPrism.kind === 'gold' && (g.mode === 'blitz' || g.mode === 'daily' || g.mode === 'puzzle')) {
         g.timeLeftMs += 2000;
       } else if (hitPrism.kind === 'chrono' && (g.mode === 'blitz' || g.mode === 'daily' || g.mode === 'puzzle' || g.mode === 'rhythm')) {
@@ -663,7 +756,6 @@ export default function App() {
         sound.playHit(g.combo, hitPrism.kind, isFever, timing.label);
       }
 
-      // Check Fusion (Nova / Echo / Chrono / Gold)
       if (chainDepth === 0 && ['nova', 'echo', 'chrono', 'gold'].includes(hitPrism.kind)) {
         const fusion = getFusionMatch(g.prevSpecial, hitPrism.kind);
         if (fusion) {
@@ -672,6 +764,8 @@ export default function App() {
           if (fusion.timeBonus > 0 && (g.mode === 'blitz' || g.mode === 'daily' || g.mode === 'puzzle')) {
             g.timeLeftMs += fusion.timeBonus;
           }
+          g.encountered.add(`fusion_${fusion.id}`);
+          g.highlights.push(fusion.label);
           g.prevSpecial = null;
           sound.playFusion();
           showToast(fusion.label);
@@ -680,7 +774,6 @@ export default function App() {
         }
       }
 
-      // Nova orthogonal burst (strict chainDepth === 0 cap — zero infinite loops!)
       if (hitPrism.kind === 'nova' && chainDepth === 0) {
         const r = Math.floor(hitPrism.cell / 4);
         const c = hitPrism.cell % 4;
@@ -704,7 +797,6 @@ export default function App() {
         }
       }
 
-      // Boss damage & weak point bonus
       if (g.boss) {
         const dmg = hitPrism.cell === g.boss.weakPointCell ? 2 : 1;
         g.boss.hp = Math.max(0, g.boss.hp - dmg);
@@ -714,6 +806,7 @@ export default function App() {
         }
         if (g.boss.hp <= 0) {
           g.score += g.boss.reward;
+          g.highlights.push(`Defeated ${g.boss.name}`);
           sound.setBossIntensity(false);
           sound.playBossDefeat();
           showToast(`BOSS DEFEATED! +${g.boss.reward} pts`);
@@ -724,7 +817,6 @@ export default function App() {
         spawnBossEncounter();
       }
 
-      // Puzzle Rush objective progress
       if (g.mode === 'puzzle' && g.puzzleObj) {
         const o = g.puzzleObj;
         if (
@@ -740,6 +832,7 @@ export default function App() {
 
         if (g.puzzleProg >= o.target) {
           g.score += o.bonus;
+          g.highlights.push(o.label);
           sound.playAchievement();
           showToast(`Objective Complete! +${o.bonus} pts`);
           g.puzzleIdx = (g.puzzleIdx + 1) % PUZZLE_OBJECTIVES.length;
@@ -748,7 +841,6 @@ export default function App() {
         }
       }
 
-      // Fever charge + Void Transmutation
       if (!isFever) {
         const gain =
           (hitPrism.kind === 'echo' ? 24 : hitPrism.kind === 'gold' ? 18 : 10) +
@@ -759,7 +851,6 @@ export default function App() {
           g.feverCharge = 0;
           g.feverTimeLeft = FEVER_DURATION_MS;
           g.feverCount += 1;
-          // Transmute all active Void Shards into safe Gold prisms!
           g.prisms.forEach((p) => {
             if (p.kind === 'void') {
               p.kind = 'gold';
@@ -785,7 +876,6 @@ export default function App() {
         g.beatStreak = 0;
         g.misses += 1;
 
-        // Near-miss check if an active prism is adjacent
         const r = Math.floor(cellIndex / 4);
         const c = cellIndex % 4;
         const near = g.prisms.some((p) => {
@@ -803,6 +893,7 @@ export default function App() {
       const [hitPrism] = g.prisms.splice(idx, 1);
 
       if (hitPrism.kind === 'void') {
+        g.encountered.add('void');
         g.combo = 0;
         g.beatStreak = 0;
         g.misses += 1;
@@ -834,11 +925,10 @@ export default function App() {
     [finalizeRun, scoreSinglePrism, spawnEffect, syncHudFromRef]
   );
 
-  // Keyboard controls (preserved: 1-4, Q-R, A-F, Z-V, Enter, Space/P, plus R instant restart when not playing)
   useEffect(() => {
     const onKeyDown = (e) => {
-      if (profileOpen || tutorialOpen) return;
-      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) {
+      if (profileOpen || collectionOpen || tutorialOpen) return;
+      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLSelectElement) {
         return;
       }
       if (e.key === 'Enter' && (phase === 'idle' || phase === 'gameover')) {
@@ -871,7 +961,7 @@ export default function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handleCellAction, mode, phase, profileOpen, startGame, togglePause, tutorialOpen]);
+  }, [collectionOpen, handleCellAction, mode, phase, profileOpen, startGame, togglePause, tutorialOpen]);
 
   const handleSaveProfile = async ({ handle, avatar, accent }) => {
     const res = await api.upsertPlayer({ handle, avatar, accent });
@@ -902,6 +992,114 @@ export default function App() {
       setPlayer(res.player);
     } catch (err) {
       showToast(`Preference error: ${err.message}`);
+    }
+  };
+
+  const handleClaimDaily = async () => {
+    if (!player) return;
+    try {
+      const res = await api.claimDailyLogin(player.id);
+      if (res.stats) {
+        setStats(res.stats);
+        setPlayer(res.stats.player);
+      }
+      if (res.alreadyClaimed) {
+        showToast('Daily reward already claimed today (UTC).');
+      } else {
+        sound.playAchievement();
+        showToast(
+          `+${res.shardsAwarded} Shards! ${res.streak}d Streak${res.usedFreeze ? ' (Freeze saved your streak!)' : ''}`
+        );
+      }
+    } catch (err) {
+      showToast(err.message);
+    }
+  };
+
+  const handleClaimChest = async () => {
+    if (!player) return;
+    try {
+      const res = await api.claimChest(player.id);
+      if (res.stats) {
+        setStats(res.stats);
+        setPlayer(res.stats.player);
+      }
+      sound.playAchievement();
+      showToast(`Reward Chest opened: +${res.shardsAwarded} Shards!`);
+    } catch (err) {
+      showToast(err.message);
+    }
+  };
+
+  const handleClaimGoal = async (goalId) => {
+    if (!player) return;
+    try {
+      const res = await api.claimGoal(player.id, goalId);
+      if (res.stats) {
+        setStats(res.stats);
+        setPlayer(res.stats.player);
+      }
+      if (!res.alreadyClaimed) {
+        sound.playAchievement();
+        showToast(`Goal claimed: +${res.shardsAwarded} Shards!`);
+      }
+    } catch (err) {
+      showToast(err.message);
+    }
+  };
+
+  const handlePrestige = async () => {
+    if (!player) return;
+    try {
+      const res = await api.prestigePlayer(player.id);
+      if (res.stats) {
+        setStats(res.stats);
+        setPlayer(res.stats.player);
+      }
+      sound.playBossDefeat();
+      showToast(`Prestige ${res.prestige} achieved! +${res.shardsAwarded} Shards`);
+    } catch (err) {
+      showToast(err.message);
+    }
+  };
+
+  const handleUpdateCosmetics = async (payload) => {
+    if (!player) return;
+    try {
+      const res = await api.updateCosmetics(player.id, payload);
+      if (res.stats) setStats(res.stats);
+      if (res.player) setPlayer(res.player);
+      refreshLeaderboard(lbMode);
+      showToast('Profile cosmetics updated!');
+    } catch (err) {
+      showToast(err.message);
+    }
+  };
+
+  const handleCopyShare = async () => {
+    const r = lastResult || {};
+    const text = [
+      `💎 PRISM RUSH (${mode.toUpperCase()})`,
+      `🏆 Score: ${score.toLocaleString()} pts${r.rank ? ` (#${r.rank})` : ''}`,
+      `⚡ Max Combo: ${r.maxCombo ?? maxCombo}x | 🎯 ${r.accuracy ?? 100}% Acc`,
+      window.location.origin,
+    ].join('\n');
+    try {
+      await navigator.clipboard.writeText(text);
+      showToast('Result card copied to clipboard!');
+    } catch {
+      showToast('Could not copy to clipboard.');
+    }
+  };
+
+  const handleCopyDuelLink = async () => {
+    if (!lastResult?.scoreId) return;
+    const url = `${window.location.origin}/?seed=${gameRef.current.activeSeed || 20261223}&rival=${lastResult.scoreId}`;
+    try {
+      await navigator.clipboard.writeText(url);
+      showToast('Rival Duel link copied! Send it to a friend.');
+    } catch {
+      showToast(url);
     }
   };
 
@@ -946,11 +1144,23 @@ export default function App() {
             </div>
             <div>
               <h1 className="brand-title">PRISM RUSH</h1>
-              <div className="brand-sub">iOS Liquid Glass Reflex Arcade</div>
+              <div className="brand-sub">
+                {player?.activeTitle || 'iOS Liquid Glass Reflex Arcade'} · Lv.
+                {player?.progression?.level || 1}
+              </div>
             </div>
           </div>
 
           <div className="topbar-actions">
+            <GlassButton
+              variant="secondary"
+              className="journey-btn"
+              onClick={() => setCollectionOpen(true)}
+            >
+              <BookOpen size={15} />
+              <span>Journey · {player?.progression?.shards || 0}</span>
+            </GlassButton>
+
             <GlassButton
               variant="icon"
               aria-label="Open interactive tutorial"
@@ -984,7 +1194,7 @@ export default function App() {
               onClick={() => setProfileOpen(true)}
             >
               <span
-                className="profile-avatar"
+                className={`profile-avatar frame-${player?.activeFrame || 'none'}`}
                 style={{
                   background: `${player?.accent || '#38bdf8'}33`,
                 }}
@@ -1087,6 +1297,8 @@ export default function App() {
               rhythmBpm={RHYTHM_DIFFICULTIES.find((d) => d.id === rhythmDiff)?.bpm || 120}
               beatStreak={beatStreak}
               clutchActive={mode === 'survival' && lives === 1 && phase === 'playing'}
+              ghostTargetScore={ghostTargetScore}
+              ghostLabel={activeDuel ? activeDuel.rival.handle : 'Personal Best'}
             />
 
             <PrismGrid
@@ -1111,6 +1323,9 @@ export default function App() {
               reducedMotion={!prefs.motionEnabled}
               activeEventId={activeEventState?.id}
               weakPointCell={bossState?.weakPointCell ?? null}
+              chestProgress={player?.progression?.chestProgress || 0}
+              onCopyShare={handleCopyShare}
+              onCopyDuelLink={handleCopyDuelLink}
             />
 
             <div className="arena-footer">
@@ -1119,7 +1334,9 @@ export default function App() {
                 Keys: <strong>1–4 / Q–R / A–F / Z–V</strong> · <strong>R</strong> restart
               </span>
               <span className="tip-text">
-                {dailyMeta?.playersCount ?? 0} daily players · Seed #{dailyMeta?.seed ?? '—'}
+                {activeDuel
+                  ? `Duel vs ${activeDuel.rival.handle}`
+                  : `${dailyMeta?.playersCount ?? 0} daily players · Seed #${dailyMeta?.seed ?? '—'}`}
               </span>
             </div>
           </GlassPanel>
@@ -1127,6 +1344,12 @@ export default function App() {
           <LeaderboardPanel
             activeMode={lbMode}
             onSelectMode={setLbMode}
+            timeframe={timeframe}
+            onSelectTimeframe={setTimeframe}
+            countryFilter={countryFilter}
+            onSelectCountry={setCountryFilter}
+            friendsFilter={friendsFilter}
+            onChangeFriends={setFriendsFilter}
             entries={leaderboard}
             activity={activity}
             currentPlayerId={player?.id}
@@ -1144,6 +1367,19 @@ export default function App() {
         onSaveProfile={handleSaveProfile}
         onUpdatePrefs={handleUpdatePrefs}
         health={health}
+      />
+
+      <CollectionModal
+        open={collectionOpen}
+        onClose={() => setCollectionOpen(false)}
+        player={player}
+        stats={stats}
+        onClaimDaily={handleClaimDaily}
+        onClaimChest={handleClaimChest}
+        onClaimGoal={handleClaimGoal}
+        onPrestige={handlePrestige}
+        onUpdateCosmetics={handleUpdateCosmetics}
+        onLaunchPortal={() => startGame('daily', { isPortalRun: true })}
       />
 
       {tutorialOpen && <TutorialOverlay onDone={closeTutorial} />}

@@ -1881,3 +1881,228 @@ body {
     gap: 8px;
   }
 }
+
+
+/* ---- Run 3: Progression, Collection Book, Ghost Pace, Filters & Frames ---- */
+.journey-btn {
+  padding: 8px 13px;
+  font-size: 0.82rem;
+  border-radius: 13px;
+}
+
+.lb-filters {
+  display: grid;
+  grid-template-columns: 112px 1fr;
+  gap: 8px;
+}
+
+.glass-select {
+  padding: 8px 10px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(15, 23, 42, 0.65);
+  color: #fff;
+  font-family: var(--font-body);
+  font-size: 0.8rem;
+}
+
+.lb-friend-input {
+  padding: 8px 11px;
+  font-size: 0.8rem;
+}
+
+.country-tag,
+.prestige-tag {
+  font-size: 0.62rem;
+  font-weight: 800;
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.12);
+  color: var(--text-secondary);
+}
+
+.prestige-tag {
+  background: rgba(251, 191, 36, 0.25);
+  color: #fde68a;
+  border: 1px solid rgba(251, 191, 36, 0.45);
+}
+
+.ghost-pace-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.ghost-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #34d399, #38bdf8);
+  transition: width 0.2s ease-out;
+}
+
+.pace-ahead {
+  color: var(--emerald);
+  font-weight: 700;
+}
+
+.next-unlock-wrap {
+  width: 100%;
+  max-width: 340px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.prog-card {
+  padding: 14px;
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.prog-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 0.86rem;
+}
+
+.prog-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.retention-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.goals-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.goal-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: rgba(15, 23, 42, 0.36);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.goal-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 0.84rem;
+}
+
+.goal-info span {
+  font-size: 0.74rem;
+  color: var(--text-muted);
+}
+
+.goal-done {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--emerald);
+}
+
+.collection-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 9px;
+  max-height: 360px;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.col-card {
+  padding: 11px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.col-card.undiscovered {
+  opacity: 0.52;
+}
+
+.col-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 0.7rem;
+}
+
+.col-cat {
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.rarity-pill {
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-weight: 700;
+  font-size: 0.65rem;
+}
+
+.rarity-common { background: rgba(148, 163, 184, 0.2); color: #e2e8f0; }
+.rarity-uncommon { background: rgba(52, 211, 153, 0.2); color: #a7f3d0; }
+.rarity-rare { background: rgba(56, 189, 248, 0.22); color: #bae6fd; }
+.rarity-epic { background: rgba(192, 132, 252, 0.24); color: #e9d5ff; }
+.rarity-mythic { background: rgba(251, 191, 36, 0.26); color: #fde68a; }
+
+.col-name {
+  font-weight: 700;
+  font-size: 0.9rem;
+}
+
+.col-meta {
+  font-size: 0.73rem;
+  color: var(--text-muted);
+}
+
+.dna-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-family: var(--font-display);
+  font-size: 1.2rem;
+}
+
+/* Profile Frames */
+.frame-cyan_aura { box-shadow: 0 0 0 2px #38bdf8, 0 0 12px rgba(56, 189, 248, 0.65); }
+.frame-violet_pulse { box-shadow: 0 0 0 2px #c084fc, 0 0 12px rgba(192, 132, 252, 0.7); }
+.frame-gold_halo { box-shadow: 0 0 0 2px #fbbf24, 0 0 14px rgba(251, 191, 36, 0.75); }
+.frame-prismatic { box-shadow: 0 0 0 2.5px #f472b6, 0 0 16px rgba(56, 189, 248, 0.7); }
+.frame-celestial { box-shadow: 0 0 0 2.5px #fde047, 0 0 18px rgba(192, 132, 252, 0.85); }
+.frame-prestige_emblem { box-shadow: 0 0 0 2.5px #fbbf24, 0 0 18px rgba(251, 146, 60, 0.85); }
+.frame-portal_rift { box-shadow: 0 0 0 2.5px #2dd4bf, 0 0 16px rgba(45, 212, 191, 0.8); }
+
+@media (max-width: 600px) {
+  .retention-grid,
+  .collection-grid,
+  .lb-filters {
+    grid-template-columns: 1fr;
+  }
+}

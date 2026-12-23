@@ -12,9 +12,20 @@ const MODES = [
   { id: 'rhythm', label: 'Rhythm', icon: Music },
 ];
 
+const TIMEFRAMES = [
+  { id: 'all', label: 'All-Time' },
+  { id: 'weekly', label: 'Weekly' },
+];
+
 export function LeaderboardPanel({
   activeMode,
   onSelectMode,
+  timeframe,
+  onSelectTimeframe,
+  countryFilter,
+  onSelectCountry,
+  friendsFilter,
+  onChangeFriends,
   entries,
   activity,
   currentPlayerId,
@@ -29,8 +40,15 @@ export function LeaderboardPanel({
             <Trophy size={18} className="accent-icon" aria-hidden="true" />
             <h2>Leaderboard</h2>
           </div>
-          {activeMode === 'daily' && dailyMeta?.date && (
+          {activeMode === 'daily' && dailyMeta?.date ? (
             <span className="pill-badge">{dailyMeta.date}</span>
+          ) : (
+            <SegmentedControl
+              items={TIMEFRAMES}
+              value={timeframe}
+              onChange={onSelectTimeframe}
+              ariaLabel="Leaderboard timeframe"
+            />
           )}
         </div>
 
@@ -39,14 +57,40 @@ export function LeaderboardPanel({
           value={activeMode}
           onChange={onSelectMode}
           ariaLabel="Leaderboard mode"
+          className="mode-scroll"
         />
+
+        <div className="lb-filters">
+          <select
+            className="glass-select"
+            aria-label="Filter by country"
+            value={countryFilter}
+            onChange={(e) => onSelectCountry(e.target.value)}
+          >
+            <option value="ALL">All Regions</option>
+            <option value="GLB">GLB</option>
+            <option value="IN">IN</option>
+            <option value="US">US</option>
+            <option value="GB">GB</option>
+            <option value="JP">JP</option>
+          </select>
+
+          <input
+            className="glass-input lb-friend-input"
+            type="text"
+            placeholder="Filter handles (comma-separated)..."
+            value={friendsFilter}
+            onChange={(e) => onChangeFriends(e.target.value)}
+            aria-label="Filter by friend handles"
+          />
+        </div>
 
         <div className="leaderboard-list">
           {loading ? (
             <div className="empty-state">Syncing rankings...</div>
           ) : entries.length === 0 ? (
             <div className="empty-state">
-              No scores yet for this mode. Be the first!
+              No scores match these filters yet.
             </div>
           ) : (
             entries.map((entry) => {
@@ -66,7 +110,7 @@ export function LeaderboardPanel({
                     )}
                   </div>
                   <div
-                    className="lb-avatar"
+                    className={`lb-avatar frame-${entry.activeFrame || 'none'}`}
                     style={{
                       background: `${entry.accent}24`,
                       borderColor: `${entry.accent}66`,
@@ -78,6 +122,8 @@ export function LeaderboardPanel({
                   <div className="lb-info">
                     <div className="lb-handle">
                       {entry.handle}
+                      <span className="country-tag">{entry.country || 'GLB'}</span>
+                      {entry.prestige > 0 && <span className="prestige-tag">P{entry.prestige}</span>}
                       {isMe && <span className="you-tag">YOU</span>}
                     </div>
                     <div className="lb-sub">

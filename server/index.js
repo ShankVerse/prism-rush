@@ -1,5 +1,6 @@
 import express from 'express';
 import cors from 'cors';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -15,12 +16,15 @@ import {
   getHealthSummary,
   getLeaderboard,
   getOrCreatePlayer,
+  getPlayerById,
   getPlayerStats,
   getRecentActivity,
   prestigePlayer,
   recordScore,
+  rehydratePlayer,
   updatePlayerCosmetics,
   updatePlayerPreferences,
+  upsertGooglePlayerAndMerge,
 } from './db.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -29,8 +33,55 @@ const distDir = path.join(__dirname, '..', 'dist');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
+const SESSION_SECRET = process.env.SESSION_SECRET || crypto.randomBytes(32).toString('hex');
+const SESSION_COOKIE = 'prism_session';
 
-app.use(cors());
+function signSession(playerId) {
+  const payload = Buffer.from(
+    JSON.stringify({ pid: playerId, exp: Date.now() + 30 * 24 * 60 * 60 * 1000 })
+  ).toString('base64url');
+  const sig = crypto.createHmac('sha256', SESSION_SECRET).update(payload).digest('base64url');
+  return `${payload}.${sig}`;
+}
+
+function verifySession(token) {
+  if (!token || typeof token !== 'string') return null;
+  const parts = token.split('.');
+  if (parts.length !== 2) return null;
+  const [payload, sig] = parts;
+  const expected = crypto.createHmac('sha256', SESSION_SECRET).update(payload).digest('base64url');
+  const a = Buffer.from(sig);
+  const b = Buffer.from(expected);
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
+  try {
+    const parsed = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
+    if (!parsed?.pid || !parsed?.exp || Date.now() > parsed.exp) return null;
+    return parsed.pid;
+  } catch {
+    return null;
+  }
+}
+
+function extractSessionToken(req) {
+  const auth = req.headers.authorization || '';
+  if (auth.startsWith('Bearer ')) return auth.slice(7).trim();
+  const cookieHeader = req.headers.cookie || '';
+  const match = cookieHeader
+    .split(';')
+    .map((s) => s.trim())
+    .find((s) => s.startsWith(`${SESSION_COOKIE}=`));
+  return match ? decodeURIComponent(match.slice(SESSION_COOKIE.length + 1)) : null;
+}
+
+function setSessionCookie(res, token) {
+  const secure = process.env.NODE_ENV === 'production' || process.env.VERCEL === '1' ? '; Secure' : '';
+  res.setHeader(
+    'Set-Cookie',
+    `${SESSION_COOKIE}=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${30 * 86400}${secure}`
+  );
+}
+
+app.use(cors({ origin: true, credentials: true }));
 app.use(express.json({ limit: '96kb' }));
 
 // Lightweight in-memory sliding-window rate limiter for write endpoints
@@ -61,11 +112,87 @@ app.get('/api/collection', (_req, res) => {
   res.json({ collection: COLLECTION_DEFS, frames: FRAME_DEFS });
 });
 
+app.get('/api/auth/me', (req, res) => {
+  const token = extractSessionToken(req);
+  const playerId = verifySession(token);
+  if (!playerId) {
+    return res.json({ authenticated: false, player: null, stats: null, googleConfigured: Boolean(process.env.GOOGLE_CLIENT_ID) });
+  }
+  const player = getPlayerById(playerId);
+  if (!player) {
+    return res.json({ authenticated: false, player: null, stats: null, rehydrateNeeded: true, googleConfigured: Boolean(process.env.GOOGLE_CLIENT_ID) });
+  }
+  const stats = getPlayerStats(playerId);
+  res.json({ authenticated: true, player, stats, googleConfigured: Boolean(process.env.GOOGLE_CLIENT_ID) });
+});
+
+app.post('/api/auth/google', writeRateLimit, async (req, res) => {
+  try {
+    const clientId = process.env.GOOGLE_CLIENT_ID;
+    if (!clientId) {
+      return res.status(503).json({ error: 'Google Sign-In is awaiting GOOGLE_CLIENT_ID configuration.' });
+    }
+    const { credential, guestPlayerId } = req.body || {};
+    if (!credential || typeof credential !== 'string') {
+      return res.status(400).json({ error: 'Missing Google ID token credential.' });
+    }
+
+    const verifyRes = await fetch(
+      `https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(credential)}`
+    );
+    if (!verifyRes.ok) {
+      return res.status(401).json({ error: 'Invalid Google ID token.' });
+    }
+    const tokenInfo = await verifyRes.json();
+    if (!tokenInfo?.sub || tokenInfo.aud !== clientId) {
+      return res.status(401).json({ error: 'Google token audience mismatch.' });
+    }
+    if (!tokenInfo.exp || Number(tokenInfo.exp) * 1000 < Date.now()) {
+      return res.status(401).json({ error: 'Google token has expired.' });
+    }
+
+    const { player, mergedFromGuest } = upsertGooglePlayerAndMerge({
+      googleSub: tokenInfo.sub,
+      email: tokenInfo.email || null,
+      name: tokenInfo.name || tokenInfo.given_name || null,
+      avatarUrl: tokenInfo.picture || null,
+      guestPlayerId: guestPlayerId || null,
+    });
+
+    const sessionToken = signSession(player.id);
+    setSessionCookie(res, sessionToken);
+    const stats = getPlayerStats(player.id);
+    res.json({ player, stats, sessionToken, mergedFromGuest });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/auth/logout', (_req, res) => {
+  res.setHeader('Set-Cookie', `${SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`);
+  res.json({ ok: true });
+});
+
+app.post('/api/player/rehydrate', writeRateLimit, (req, res) => {
+  try {
+    const player = rehydratePlayer(req.body || {});
+    if (!player) return res.status(400).json({ error: 'Cannot rehydrate player.' });
+    const sessionToken = signSession(player.id);
+    setSessionCookie(res, sessionToken);
+    const stats = getPlayerStats(player.id);
+    res.json({ player, stats, sessionToken });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
 app.post('/api/player', writeRateLimit, (req, res) => {
   try {
     const player = getOrCreatePlayer(req.body || {});
     const stats = getPlayerStats(player.id);
-    res.json({ player, stats });
+    const sessionToken = signSession(player.id);
+    setSessionCookie(res, sessionToken);
+    res.json({ player, stats, sessionToken });
   } catch (err) {
     res.status(400).json({ error: err.message });
   }

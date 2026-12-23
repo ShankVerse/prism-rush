@@ -12,7 +12,7 @@ import {
   HelpCircle,
   BookOpen,
 } from 'lucide-react';
-import { api } from './utils/api.js';
+import { api, setSessionToken } from './utils/api.js';
 import { sound } from './utils/audio.js';
 import { createSeededRandom } from './utils/seededRandom.js';
 import {
@@ -35,10 +35,15 @@ import { PrismGrid } from './components/PrismGrid.jsx';
 import { LeaderboardPanel } from './components/LeaderboardPanel.jsx';
 import { ProfileModal } from './components/ProfileModal.jsx';
 import { CollectionModal } from './components/CollectionModal.jsx';
+import { ContinueRunModal } from './components/ContinueRunModal.jsx';
 import { TutorialOverlay } from './components/TutorialOverlay.jsx';
 import { GlassPanel } from './components/ui/GlassPanel.jsx';
 import { GlassButton } from './components/ui/GlassButton.jsx';
 import { SegmentedControl } from './components/ui/SegmentedControl.jsx';
+
+const ACTIVE_RUN_KEY = 'prism_rush_active_run_v1';
+const PLAYER_CACHE_KEY = 'prism_rush_player_cache_v1';
+const MAX_RESUME_AGE_MS = 24 * 60 * 60 * 1000;
 
 export default function App() {
   const [player, setPlayer] = useState(null);
@@ -60,6 +65,8 @@ export default function App() {
 
   const [profileOpen, setProfileOpen] = useState(false);
   const [collectionOpen, setCollectionOpen] = useState(false);
+  const [pendingResume, setPendingResume] = useState(null);
+  const [resumeCountdown, setResumeCountdown] = useState(0);
   const [tutorialOpen, setTutorialOpen] = useState(() => {
     try {
       return !localStorage.getItem(TUTORIAL_STORAGE_KEY);
@@ -140,10 +147,82 @@ export default function App() {
   });
 
   const toastTimerRef = useRef(null);
+  const lastSaveRef = useRef(0);
   const showToast = useCallback((msg) => {
     setToast(msg);
     if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
     toastTimerRef.current = setTimeout(() => setToast(''), 2800);
+  }, []);
+
+  const clearSavedRun = useCallback(() => {
+    try {
+      localStorage.removeItem(ACTIVE_RUN_KEY);
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const saveActiveRunSnapshot = useCallback((force = false) => {
+    const g = gameRef.current;
+    if (g.phase !== 'playing' && g.phase !== 'paused') return;
+    const now = Date.now();
+    if (!force && now - lastSaveRef.current < 480) return;
+    lastSaveRef.current = now;
+
+    const normalizedPrisms = g.prisms.map((p) => ({
+      id: p.id,
+      cell: p.cell,
+      kind: p.kind,
+      tier: p.tier || 0,
+      remainingMs: Math.max(120, Math.round(p.ttl - (now - p.spawnAt))),
+      ttl: p.ttl,
+    }));
+
+    const snapshot = {
+      playerId: player?.id || null,
+      mode: g.mode,
+      subMode: g.mode === 'blitz' ? blitzDuration : g.mode === 'rhythm' ? rhythmDiff : null,
+      score: g.score,
+      combo: g.combo,
+      maxCombo: g.maxCombo,
+      lives: g.lives,
+      timeLeftMs: Math.max(0, Math.round(g.timeLeftMs)),
+      elapsedMs: Math.round(g.elapsedMs),
+      feverMeter: g.feverCharge,
+      feverActiveMs: Math.max(0, Math.round(g.feverTimeLeft)),
+      feverCount: g.feverCount,
+      activePrisms: normalizedPrisms,
+      bossState: g.boss ? { ...g.boss } : null,
+      activeEvent: g.activeEvent ? { ...g.activeEvent } : null,
+      puzzleIdx: g.puzzleIdx,
+      puzzleProg: g.puzzleProg,
+      rngSeed: g.activeSeed,
+      rngStepCount: typeof g.rng?.getStepCount === 'function' ? g.rng.getStepCount() : 0,
+      perfectCount: g.perfectHits,
+      totalHits: g.hits,
+      misses: g.misses,
+      paceCheckpoints: g.ghostTimeline.slice(-40),
+      encountered: Array.from(g.encountered),
+      highlights: g.highlights.slice(0, 6),
+      isPortalRun: g.isPortalRun,
+      savedAt: now,
+    };
+
+    try {
+      localStorage.setItem(ACTIVE_RUN_KEY, JSON.stringify(snapshot));
+    } catch {
+      // ignore quota errors
+    }
+  }, [blitzDuration, player?.id, rhythmDiff]);
+
+  const cachePlayerLocally = useCallback((p) => {
+    if (!p) return;
+    try {
+      localStorage.setItem(PLAYER_CACHE_KEY, JSON.stringify(p));
+      localStorage.setItem(PLAYER_STORAGE_KEY, p.handle);
+    } catch {
+      // ignore
+    }
   }, []);
 
   const closeTutorial = useCallback(() => {
@@ -181,7 +260,23 @@ export default function App() {
     [countryFilter, friendsFilter, timeframe]
   );
 
-  // Bootstrap player, health, daily seed, leaderboard & optional ?rival=<scoreId> duel
+  // Persist active run on visibilitychange, pagehide, and beforeunload
+  useEffect(() => {
+    const onSave = () => saveActiveRunSnapshot(true);
+    const onVis = () => {
+      if (document.visibilityState === 'hidden') saveActiveRunSnapshot(true);
+    };
+    window.addEventListener('pagehide', onSave);
+    window.addEventListener('beforeunload', onSave);
+    document.addEventListener('visibilitychange', onVis);
+    return () => {
+      window.removeEventListener('pagehide', onSave);
+      window.removeEventListener('beforeunload', onSave);
+      document.removeEventListener('visibilitychange', onVis);
+    };
+  }, [saveActiveRunSnapshot]);
+
+  // Bootstrap auth session, cached player rehydration, daily seed, duel, & unfinished run detection
   useEffect(() => {
     let cancelled = false;
     async function init() {
@@ -189,21 +284,40 @@ export default function App() {
         const params = new URLSearchParams(window.location.search);
         const rivalId = params.get('rival');
 
-        const savedHandle = localStorage.getItem(PLAYER_STORAGE_KEY) || 'Guest Prism';
-        const [healthRes, playerRes] = await Promise.all([
+        const [healthRes, meRes] = await Promise.all([
           api.health(),
-          api.upsertPlayer({ handle: savedHandle }),
+          api.authMe().catch(() => ({ authenticated: false })),
         ]);
         if (cancelled) return;
         setHealth(healthRes);
-        setPlayer(playerRes.player);
-        setStats(playerRes.stats);
-        const prefs = playerRes.player.preferences;
+
+        let playerData = null;
+        if (meRes?.authenticated && meRes.player) {
+          playerData = { player: meRes.player, stats: meRes.stats };
+        } else {
+          const cachedRaw = localStorage.getItem(PLAYER_CACHE_KEY);
+          if (cachedRaw && meRes?.rehydrateNeeded) {
+            const cached = JSON.parse(cachedRaw);
+            playerData = await api.rehydratePlayer(cached).catch(() => null);
+          }
+          if (!playerData) {
+            const savedHandle = localStorage.getItem(PLAYER_STORAGE_KEY) || 'Guest Prism';
+            playerData = await api.upsertPlayer({ handle: savedHandle });
+          }
+        }
+
+        if (cancelled) return;
+        if (playerData.sessionToken) setSessionToken(playerData.sessionToken);
+        setPlayer(playerData.player);
+        setStats(playerData.stats);
+        cachePlayerLocally(playerData.player);
+
+        const prefs = playerData.player.preferences;
         sound.setEnabled(prefs.soundEnabled);
         sound.setMusicVolume(prefs.musicVolume ?? 0.65);
         sound.setSfxVolume(prefs.sfxVolume ?? 0.85);
 
-        const dailyRes = await api.getDaily(playerRes.player.id);
+        const dailyRes = await api.getDaily(playerData.player.id);
         if (!cancelled) setDailyMeta(dailyRes);
 
         if (rivalId) {
@@ -217,6 +331,23 @@ export default function App() {
             showToast(`Rival Duel loaded vs ${duelRes.rival.handle} (${duelRes.targetScore} pts)`);
           }
         }
+
+        // Check for refresh-safe unfinished run (< 24 hours old)
+        const savedRunRaw = localStorage.getItem(ACTIVE_RUN_KEY);
+        if (savedRunRaw && !rivalId) {
+          const snap = JSON.parse(savedRunRaw);
+          if (snap && snap.savedAt && Date.now() - snap.savedAt < MAX_RESUME_AGE_MS && (snap.score > 0 || snap.totalHits > 0 || snap.elapsedMs > 1500)) {
+            setPendingResume(snap);
+            setMode(snap.mode || 'blitz');
+            setScore(snap.score || 0);
+            setCombo(snap.combo || 0);
+            setLives(snap.lives ?? 3);
+            setTimeLeftMs(snap.timeLeftMs ?? 45000);
+            setPhase('paused');
+          } else {
+            clearSavedRun();
+          }
+        }
       } catch (err) {
         if (!cancelled) showToast(`Server sync issue: ${err.message}`);
       }
@@ -227,7 +358,7 @@ export default function App() {
       cancelled = true;
       sound.stopAllLoops();
     };
-  }, [refreshLeaderboard, showToast]);
+  }, [cachePlayerLocally, clearSavedRun, refreshLeaderboard, showToast]);
 
   useEffect(() => {
     refreshLeaderboard(lbMode, timeframe, countryFilter, friendsFilter);
@@ -249,6 +380,7 @@ export default function App() {
       if (snapshot.submitted) return;
       snapshot.submitted = true;
       snapshot.phase = 'gameover';
+      clearSavedRun();
       sound.stopAllLoops();
       setPhase('gameover');
       setPrisms([]);
@@ -588,6 +720,7 @@ export default function App() {
         }
 
         syncHudFromRef(now);
+        saveActiveRunSnapshot(false);
       }
       rafId = requestAnimationFrame(loop);
     };
@@ -598,6 +731,9 @@ export default function App() {
 
   const startGame = useCallback(
     (targetMode = mode, { isPortalRun = false } = {}) => {
+      clearSavedRun();
+      setPendingResume(null);
+      setResumeCountdown(0);
       sound.stopAllLoops();
       sound.ensureContext();
       sound.playStart();
@@ -687,6 +823,7 @@ export default function App() {
       g.phase = 'paused';
       sound.stopAllLoops();
       setPhase('paused');
+      saveActiveRunSnapshot(true);
     } else if (g.phase === 'paused') {
       g.phase = 'playing';
       g.lastTick = Date.now();
@@ -921,9 +1058,132 @@ export default function App() {
 
       scoreSinglePrism(hitPrism, Date.now(), 0);
       syncHudFromRef(Date.now());
+      saveActiveRunSnapshot(true);
     },
-    [finalizeRun, scoreSinglePrism, spawnEffect, syncHudFromRef]
+    [finalizeRun, saveActiveRunSnapshot, scoreSinglePrism, spawnEffect, syncHudFromRef]
   );
+
+  const handleConfirmResume = useCallback(() => {
+    const snap = pendingResume;
+    if (!snap) return;
+    setPendingResume(null);
+    setResumeCountdown(3);
+
+    const g = gameRef.current;
+    const now = Date.now();
+    g.phase = 'paused';
+    g.mode = snap.mode || 'blitz';
+    if (snap.mode === 'blitz' && snap.subMode) setBlitzDuration(snap.subMode);
+    if (snap.mode === 'rhythm' && snap.subMode) setRhythmDiff(snap.subMode);
+    g.score = snap.score || 0;
+    g.combo = snap.combo || 0;
+    g.maxCombo = snap.maxCombo || 0;
+    g.hits = snap.totalHits || 0;
+    g.misses = snap.misses || 0;
+    g.perfectHits = snap.perfectCount || 0;
+    g.lives = snap.lives ?? 3;
+    g.timeLeftMs = snap.timeLeftMs ?? 45000;
+    g.elapsedMs = snap.elapsedMs || 0;
+    g.feverCharge = snap.feverMeter || 0;
+    g.feverTimeLeft = snap.feverActiveMs || 0;
+    g.feverCount = snap.feverCount || 0;
+    g.boss = snap.bossState ? { ...snap.bossState } : null;
+    g.activeEvent = snap.activeEvent ? { ...snap.activeEvent } : null;
+    g.puzzleIdx = snap.puzzleIdx || 0;
+    g.puzzleObj = g.mode === 'puzzle' ? PUZZLE_OBJECTIVES[g.puzzleIdx % PUZZLE_OBJECTIVES.length] : null;
+    g.puzzleProg = snap.puzzleProg || 0;
+    g.activeSeed = snap.rngSeed || null;
+    g.rng = g.activeSeed
+      ? createSeededRandom(g.activeSeed, snap.rngStepCount || 0)
+      : Math.random;
+    g.submitted = false;
+    g.encountered = new Set(snap.encountered || []);
+    g.highlights = Array.isArray(snap.highlights) ? [...snap.highlights] : [];
+    g.ghostTimeline = Array.isArray(snap.paceCheckpoints) ? [...snap.paceCheckpoints] : [];
+    g.isPortalRun = Boolean(snap.isPortalRun);
+    g.prisms = (snap.activePrisms || []).map((p) => ({
+      id: p.id,
+      cell: p.cell,
+      kind: p.kind,
+      tier: p.tier || 0,
+      ttl: p.ttl || 1600,
+      spawnAt: now - Math.max(0, (p.ttl || 1600) - (p.remainingMs || 1000)),
+    }));
+    syncHudFromRef(now);
+
+    let tick = 3;
+    const timer = setInterval(() => {
+      tick -= 1;
+      if (tick > 0) {
+        setResumeCountdown(tick);
+        sound.playPop();
+      } else {
+        clearInterval(timer);
+        setResumeCountdown(0);
+        const resumeNow = Date.now();
+        g.prisms = (snap.activePrisms || []).map((p) => ({
+          id: p.id,
+          cell: p.cell,
+          kind: p.kind,
+          tier: p.tier || 0,
+          ttl: p.ttl || 1600,
+          spawnAt: resumeNow - Math.max(0, (p.ttl || 1600) - (p.remainingMs || 1000)),
+        }));
+        g.lastTick = resumeNow;
+        g.phase = 'playing';
+        sound.ensureContext();
+        sound.startAmbient();
+        if (g.mode === 'rhythm') sound.startRhythmPulse(g.rhythmBpm);
+        if (g.boss) sound.setBossIntensity(true);
+        setPhase('playing');
+        syncHudFromRef(resumeNow);
+      }
+    }, 650);
+  }, [pendingResume, syncHudFromRef]);
+
+  const handleDiscardResume = useCallback(() => {
+    clearSavedRun();
+    setPendingResume(null);
+    setResumeCountdown(0);
+    setPhase('idle');
+    setPrisms([]);
+    showToast('Previous run discarded.');
+  }, [clearSavedRun, showToast]);
+
+  const handleGoogleCredential = useCallback(async (credential) => {
+    try {
+      const res = await api.authGoogle(credential, player?.authProvider === 'guest' ? player?.id : null);
+      if (res.sessionToken) setSessionToken(res.sessionToken);
+      setPlayer(res.player);
+      setStats(res.stats);
+      cachePlayerLocally(res.player);
+      refreshLeaderboard(lbMode);
+      sound.playAchievement();
+      showToast(
+        res.mergedFromGuest
+          ? `Signed in with Google! Guest progress merged safely.`
+          : `Signed in as ${res.player.handle}`
+      );
+    } catch (err) {
+      showToast(`Google Sign-In failed: ${err.message}`);
+    }
+  }, [cachePlayerLocally, lbMode, player, refreshLeaderboard, showToast]);
+
+  const handleLogout = useCallback(async () => {
+    try {
+      await api.authLogout();
+    } catch {
+      // ignore
+    }
+    setSessionToken('');
+    localStorage.removeItem(PLAYER_CACHE_KEY);
+    const fresh = await api.upsertPlayer({ handle: 'Guest Prism' });
+    if (fresh.sessionToken) setSessionToken(fresh.sessionToken);
+    setPlayer(fresh.player);
+    setStats(fresh.stats);
+    cachePlayerLocally(fresh.player);
+    showToast('Signed out — switched to Guest mode.');
+  }, [cachePlayerLocally, showToast]);
 
   useEffect(() => {
     const onKeyDown = (e) => {
@@ -1366,8 +1626,23 @@ export default function App() {
         stats={stats}
         onSaveProfile={handleSaveProfile}
         onUpdatePrefs={handleUpdatePrefs}
+        onGoogleCredential={handleGoogleCredential}
+        onLogout={handleLogout}
         health={health}
       />
+
+      <ContinueRunModal
+        open={Boolean(pendingResume)}
+        snapshot={pendingResume}
+        onContinue={handleConfirmResume}
+        onDiscard={handleDiscardResume}
+      />
+
+      {resumeCountdown > 0 && (
+        <div className="resume-countdown-overlay" role="status" aria-live="assertive">
+          <div className="resume-countdown-num">{resumeCountdown}</div>
+        </div>
+      )}
 
       <CollectionModal
         open={collectionOpen}

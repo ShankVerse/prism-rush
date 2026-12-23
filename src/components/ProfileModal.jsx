@@ -20,6 +20,7 @@ import {
 import { GlassModal } from './ui/GlassModal.jsx';
 import { GlassButton } from './ui/GlassButton.jsx';
 import { SegmentedControl } from './ui/SegmentedControl.jsx';
+import { GoogleSignInButton } from './GoogleSignInButton.jsx';
 
 const AVATARS = ['💎', '🔮', '⚡', '🌟', '🌸', '🔥', '🪐', '🦊', '🐬', '🎯'];
 const ACCENTS = ['#38bdf8', '#c084fc', '#fbbf24', '#34d399', '#fb7185', '#60a5fa'];
@@ -47,6 +48,8 @@ export function ProfileModal({
   stats,
   onSaveProfile,
   onUpdatePrefs,
+  onGoogleCredential,
+  onLogout,
   health,
 }) {
   const [handle, setHandle] = useState(player?.handle || '');
@@ -123,6 +126,14 @@ export function ProfileModal({
 
       {tab === 'profile' && (
         <div className="modal-section">
+          <div className="google-section">
+            <GoogleSignInButton
+              player={player}
+              onCredential={onGoogleCredential}
+              onLogout={onLogout}
+            />
+          </div>
+
           <form onSubmit={handleSubmit} className="profile-form">
             <label className="field-label" htmlFor="player-handle-input">
               Player Handle (enter an existing handle to switch profiles)

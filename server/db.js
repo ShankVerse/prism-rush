@@ -120,12 +120,20 @@ export function createDatabase(customDbPath = null) {
     ['last_login_date', 'TEXT'],
     ['streak_freezes', 'INTEGER NOT NULL DEFAULT 1'],
     ['chest_progress', 'INTEGER NOT NULL DEFAULT 0'],
+    ['google_sub', 'TEXT'],
+    ['email', 'TEXT'],
+    ['avatar_url', 'TEXT'],
+    ['auth_provider', "TEXT NOT NULL DEFAULT 'guest'"],
+    ['updated_at', 'TEXT'],
   ];
   for (const [col, spec] of playerAlter) {
     if (!playerCols.includes(col)) {
       database.exec(`ALTER TABLE players ADD COLUMN ${col} ${spec};`);
     }
   }
+  database.exec(
+    'CREATE UNIQUE INDEX IF NOT EXISTS idx_players_google_sub ON players(google_sub) WHERE google_sub IS NOT NULL;'
+  );
 
   const scoresSchema = database
     .prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='scores'")
@@ -385,6 +393,9 @@ export function formatPlayer(row) {
     id: row.id,
     handle: row.handle,
     avatar: row.avatar,
+    avatarUrl: row.avatar_url || null,
+    email: row.email || null,
+    authProvider: row.auth_provider || 'guest',
     accent: row.accent,
     country: row.country || 'GLB',
     activeTitle: row.active_title || 'Prism Novice',
@@ -411,6 +422,158 @@ export function formatPlayer(row) {
     createdAt: row.created_at,
     lastSeenAt: row.last_seen_at,
   };
+}
+
+export function getPlayerById(playerId, database = db) {
+  const row = database.prepare('SELECT * FROM players WHERE id = ?').get(playerId);
+  return row ? formatPlayer(row) : null;
+}
+
+export function rehydratePlayer(cached = {}, database = db) {
+  if (!cached || !cached.handle) return null;
+  const existingById = cached.id ? database.prepare('SELECT * FROM players WHERE id = ?').get(cached.id) : null;
+  if (existingById) return formatPlayer(existingById);
+
+  const existingByHandle = database.prepare('SELECT * FROM players WHERE handle = ? COLLATE NOCASE').get(String(cached.handle).trim().slice(0, 20));
+  if (existingByHandle) return formatPlayer(existingByHandle);
+
+  const id = cached.id && typeof cached.id === 'string' ? cached.id : crypto.randomUUID();
+  const prefs = cached.preferences || {};
+  database
+    .prepare(
+      `INSERT INTO players (id, handle, avatar, accent, country, sound_enabled, music_volume, sfx_volume, key_hints, motion_enabled, theme, auth_provider)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    )
+    .run(
+      id,
+      String(cached.handle).trim().slice(0, 20),
+      cached.avatar || '💎',
+      cached.accent || '#38bdf8',
+      cached.country || 'GLB',
+      prefs.soundEnabled === false ? 0 : 1,
+      typeof prefs.musicVolume === 'number' ? Math.min(1, Math.max(0, prefs.musicVolume)) : 0.65,
+      typeof prefs.sfxVolume === 'number' ? Math.min(1, Math.max(0, prefs.sfxVolume)) : 0.85,
+      prefs.keyHints === false ? 0 : 1,
+      prefs.motionEnabled === false ? 0 : 1,
+      ['aurora', 'sunset', 'obsidian'].includes(prefs.theme) ? prefs.theme : 'aurora',
+      cached.authProvider === 'google' ? 'google' : 'guest'
+    );
+  database
+    .prepare("INSERT OR IGNORE INTO player_unlocks (player_id, unlock_type, unlock_key) VALUES (?, 'title', 'Prism Novice')")
+    .run(id);
+  database
+    .prepare("INSERT OR IGNORE INTO player_unlocks (player_id, unlock_type, unlock_key) VALUES (?, 'frame', 'none')")
+    .run(id);
+  return formatPlayer(database.prepare('SELECT * FROM players WHERE id = ?').get(id));
+}
+
+export function upsertGooglePlayerAndMerge({ googleSub, email, name, avatarUrl, guestPlayerId }, database = db) {
+  if (!googleSub) throw new Error('Missing Google subject identifier.');
+  const cleanName = String(name || email?.split('@')[0] || 'Prism Player').trim().slice(0, 20) || 'Prism Player';
+
+  database.exec('BEGIN;');
+  try {
+    let target = database.prepare('SELECT * FROM players WHERE google_sub = ?').get(googleSub);
+    const guest = guestPlayerId
+      ? database.prepare('SELECT * FROM players WHERE id = ?').get(guestPlayerId)
+      : null;
+
+    let mergedFromGuest = false;
+
+    if (!target && guest && !guest.google_sub) {
+      // Upgrade guest record directly in-place to Google account (zero data loss!)
+      database
+        .prepare(
+          `UPDATE players
+           SET google_sub = ?, email = ?, avatar_url = COALESCE(?, avatar_url),
+               auth_provider = 'google', updated_at = datetime('now'), last_seen_at = datetime('now')
+           WHERE id = ?`
+        )
+        .run(googleSub, email || null, avatarUrl || null, guest.id);
+      target = database.prepare('SELECT * FROM players WHERE id = ?').get(guest.id);
+      mergedFromGuest = true;
+    } else if (!target) {
+      // Create fresh unique Google player handle
+      let handle = cleanName;
+      let suffix = 1;
+      while (database.prepare('SELECT 1 FROM players WHERE handle = ? COLLATE NOCASE').get(handle)) {
+        suffix += 1;
+        handle = `${cleanName.slice(0, 16)} ${suffix}`;
+      }
+      const id = crypto.randomUUID();
+      database
+        .prepare(
+          `INSERT INTO players (id, handle, avatar, accent, google_sub, email, avatar_url, auth_provider, updated_at)
+           VALUES (?, ?, '💎', '#38bdf8', ?, ?, ?, 'google', datetime('now'))`
+        )
+        .run(id, handle, googleSub, email || null, avatarUrl || null);
+      database
+        .prepare("INSERT OR IGNORE INTO player_unlocks (player_id, unlock_type, unlock_key) VALUES (?, 'title', 'Prism Novice')")
+        .run(id);
+      database
+        .prepare("INSERT OR IGNORE INTO player_unlocks (player_id, unlock_type, unlock_key) VALUES (?, 'frame', 'none')")
+        .run(id);
+      target = database.prepare('SELECT * FROM players WHERE id = ?').get(id);
+    } else {
+      // Update profile metadata on existing Google account
+      database
+        .prepare(
+          `UPDATE players
+           SET email = COALESCE(?, email), avatar_url = COALESCE(?, avatar_url),
+               auth_provider = 'google', updated_at = datetime('now'), last_seen_at = datetime('now')
+           WHERE id = ?`
+        )
+        .run(email || null, avatarUrl || null, target.id);
+
+      // Merge guest progress into existing Google account atomically
+      if (guest && guest.id !== target.id && !guest.google_sub) {
+        database.prepare('UPDATE scores SET player_id = ? WHERE player_id = ?').run(target.id, guest.id);
+        database
+          .prepare('INSERT OR IGNORE INTO achievements (player_id, code, unlocked_at) SELECT ?, code, unlocked_at FROM achievements WHERE player_id = ?')
+          .run(target.id, guest.id);
+        database
+          .prepare(`
+            INSERT INTO player_collection (player_id, item_key, count, first_seen_at)
+            SELECT ?, item_key, count, first_seen_at FROM player_collection WHERE player_id = ?
+            ON CONFLICT(player_id, item_key) DO UPDATE SET count = player_collection.count + excluded.count
+          `)
+          .run(target.id, guest.id);
+        database
+          .prepare('INSERT OR IGNORE INTO reward_claims (player_id, claim_key, reward_shards, claimed_at) SELECT ?, claim_key, reward_shards, claimed_at FROM reward_claims WHERE player_id = ?')
+          .run(target.id, guest.id);
+        database
+          .prepare('INSERT OR IGNORE INTO player_unlocks (player_id, unlock_type, unlock_key, unlocked_at) SELECT ?, unlock_type, unlock_key, unlocked_at FROM player_unlocks WHERE player_id = ?')
+          .run(target.id, guest.id);
+
+        const nextLevel = Math.max(target.level || 1, guest.level || 1);
+        const nextPrestige = Math.max(target.prestige || 0, guest.prestige || 0);
+        const nextXp = (target.xp || 0) + (guest.xp || 0);
+        const nextShards = (target.shards || 0) + (guest.shards || 0);
+        const nextStreak = Math.max(target.daily_streak || 0, guest.daily_streak || 0);
+        const nextFreezes = Math.max(target.streak_freezes ?? 1, guest.streak_freezes ?? 1);
+        const nextChest = Math.min(200, Math.max(target.chest_progress || 0, guest.chest_progress || 0));
+
+        database
+          .prepare(
+            `UPDATE players
+             SET level = ?, prestige = ?, xp = ?, shards = ?, daily_streak = ?, streak_freezes = ?, chest_progress = ?, updated_at = datetime('now')
+             WHERE id = ?`
+          )
+          .run(nextLevel, nextPrestige, nextXp, nextShards, nextStreak, nextFreezes, nextChest, target.id);
+
+        database.prepare('DELETE FROM players WHERE id = ?').run(guest.id);
+        mergedFromGuest = true;
+      }
+
+      target = database.prepare('SELECT * FROM players WHERE id = ?').get(target.id);
+    }
+
+    database.exec('COMMIT;');
+    return { player: formatPlayer(target), mergedFromGuest };
+  } catch (err) {
+    database.exec('ROLLBACK;');
+    throw err;
+  }
 }
 
 export function getOrCreatePlayer({ handle, avatar, accent, country }, database = db) {

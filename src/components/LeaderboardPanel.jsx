@@ -1,5 +1,7 @@
 import React from 'react';
 import { Trophy, Flame, Shield, Calendar, Activity, Crown } from 'lucide-react';
+import { GlassPanel } from './ui/GlassPanel.jsx';
+import { SegmentedControl } from './ui/SegmentedControl.jsx';
 
 const MODES = [
   { id: 'blitz', label: 'Blitz', icon: Flame },
@@ -18,7 +20,7 @@ export function LeaderboardPanel({
 }) {
   return (
     <aside className="side-stack">
-      <section className="glass-card leaderboard-card" aria-label="Leaderboard">
+      <GlassPanel as="section" className="leaderboard-card" aria-label="Leaderboard">
         <div className="panel-header">
           <div className="panel-title-group">
             <Trophy size={18} className="accent-icon" aria-hidden="true" />
@@ -29,25 +31,12 @@ export function LeaderboardPanel({
           )}
         </div>
 
-        <div className="mode-tabs" role="tablist" aria-label="Leaderboard mode">
-          {MODES.map((m) => {
-            const Icon = m.icon;
-            const active = activeMode === m.id;
-            return (
-              <button
-                key={m.id}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                className={`mode-tab ${active ? 'active' : ''}`}
-                onClick={() => onSelectMode(m.id)}
-              >
-                <Icon size={14} aria-hidden="true" />
-                <span>{m.label}</span>
-              </button>
-            );
-          })}
-        </div>
+        <SegmentedControl
+          items={MODES}
+          value={activeMode}
+          onChange={onSelectMode}
+          ariaLabel="Leaderboard mode"
+        />
 
         <div className="leaderboard-list">
           {loading ? (
@@ -98,9 +87,9 @@ export function LeaderboardPanel({
             })
           )}
         </div>
-      </section>
+      </GlassPanel>
 
-      <section className="glass-card activity-card" aria-label="Recent runs">
+      <GlassPanel as="section" className="activity-card" aria-label="Recent runs">
         <div className="panel-header">
           <div className="panel-title-group">
             <Activity size={16} className="accent-icon" aria-hidden="true" />
@@ -130,7 +119,7 @@ export function LeaderboardPanel({
             ))
           )}
         </div>
-      </section>
+      </GlassPanel>
     </aside>
   );
 }

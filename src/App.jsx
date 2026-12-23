@@ -9,18 +9,20 @@ import {
   RotateCcw,
   Volume2,
   VolumeX,
-  Heart,
   Sparkles,
   Diamond,
-  Award,
   SlidersHorizontal,
 } from 'lucide-react';
 import { api } from './utils/api.js';
 import { sound } from './utils/audio.js';
 import { createSeededRandom } from './utils/seededRandom.js';
-import { PrismGlyph } from './components/PrismIcon.jsx';
+import { GameHud } from './components/GameHud.jsx';
+import { PrismGrid } from './components/PrismGrid.jsx';
 import { LeaderboardPanel } from './components/LeaderboardPanel.jsx';
 import { ProfileModal } from './components/ProfileModal.jsx';
+import { GlassPanel } from './components/ui/GlassPanel.jsx';
+import { GlassButton } from './components/ui/GlassButton.jsx';
+import { SegmentedControl } from './components/ui/SegmentedControl.jsx';
 
 const KEY_MAP = ['1', '2', '3', '4', 'Q', 'W', 'E', 'R', 'A', 'S', 'D', 'F', 'Z', 'X', 'C', 'V'];
 const BLITZ_DURATION_MS = 45000;
@@ -48,8 +50,7 @@ export default function App() {
   const [profileOpen, setProfileOpen] = useState(false);
   const [toast, setToast] = useState('');
 
-  // Game UI state
-  const [phase, setPhase] = useState('idle'); // idle | playing | paused | gameover
+  const [phase, setPhase] = useState('idle');
   const [score, setScore] = useState(0);
   const [combo, setCombo] = useState(0);
   const [maxCombo, setMaxCombo] = useState(0);
@@ -60,13 +61,14 @@ export default function App() {
   const [feverCharge, setFeverCharge] = useState(0);
   const [feverActive, setFeverActive] = useState(false);
   const [feverTimeLeft, setFeverTimeLeft] = useState(0);
-  const [prisms, setPrisms] = useState([]); // [{id, cell, kind, spawnAt, ttl}]
-  const [effects, setEffects] = useState([]); // [{id, cell, text, tone}]
+  const [prisms, setPrisms] = useState([]);
+  const [effects, setEffects] = useState([]);
   const [nowTs, setNowTs] = useState(Date.now());
   const [lastResult, setLastResult] = useState(null);
   const [submitting, setSubmitting] = useState(false);
 
-  // Refs for smooth 60fps loop without stale closures
+  const particleRef = useRef(null);
+
   const gameRef = useRef({
     phase: 'idle',
     mode: 'blitz',
@@ -113,7 +115,6 @@ export default function App() {
     }
   }, []);
 
-  // Bootstrap player, health, daily seed & leaderboard from backend SQLite DB
   useEffect(() => {
     let cancelled = false;
     async function init() {
@@ -142,14 +143,16 @@ export default function App() {
     };
   }, [refreshLeaderboard, showToast]);
 
-  // Refresh leaderboard when tab changes
   useEffect(() => {
     refreshLeaderboard(lbMode);
   }, [lbMode, refreshLeaderboard]);
 
-  const spawnEffect = useCallback((cell, text, tone = 'hit') => {
+  const spawnEffect = useCallback((cell, text, tone = 'hit', withBurst = false) => {
     const id = gameRef.current.nextEffectId++;
     setEffects((prev) => [...prev.slice(-14), { id, cell, text, tone }]);
+    if (withBurst) {
+      particleRef.current?.burst(cell, tone);
+    }
     setTimeout(() => {
       setEffects((prev) => prev.filter((item) => item.id !== id));
     }, 560);
@@ -288,7 +291,6 @@ export default function App() {
     setNowTs(now);
   }, []);
 
-  // Main requestAnimationFrame loop
   useEffect(() => {
     let rafId = 0;
     const loop = () => {
@@ -299,12 +301,10 @@ export default function App() {
         g.lastTick = now;
         g.elapsedMs += dt;
 
-        // Fever countdown
         if (g.feverTimeLeft > 0) {
           g.feverTimeLeft = Math.max(0, g.feverTimeLeft - dt);
         }
 
-        // Blitz / Daily countdown
         if (g.mode === 'blitz' || g.mode === 'daily') {
           g.timeLeftMs = Math.max(0, g.timeLeftMs - dt);
           if (g.timeLeftMs <= 0) {
@@ -316,14 +316,13 @@ export default function App() {
           }
         }
 
-        // Expire old prisms
         const remaining = [];
         for (const p of g.prisms) {
           if (now - p.spawnAt >= p.ttl) {
             if (p.kind !== 'void') {
               g.misses += 1;
               g.combo = 0;
-              spawnEffect(p.cell, 'MISS', 'bad');
+              spawnEffect(p.cell, 'MISS', 'bad', false);
               sound.playMiss();
               if (g.mode === 'survival') {
                 g.lives = Math.max(0, g.lives - 1);
@@ -342,7 +341,6 @@ export default function App() {
         }
         g.prisms = remaining;
 
-        // Adaptive spawn interval
         const progress = Math.min(1, g.elapsedMs / 55000);
         const interval =
           g.feverTimeLeft > 0
@@ -398,7 +396,6 @@ export default function App() {
       setEffects([]);
       setLastResult(null);
 
-      // Spawn two opening prisms so action starts instantly
       spawnPrism(now);
       spawnPrism(now + 10);
       syncHudFromRef(now);
@@ -411,12 +408,10 @@ export default function App() {
     if (g.phase === 'playing') {
       g.phase = 'paused';
       setPhase('paused');
-      sound.playClick();
     } else if (g.phase === 'paused') {
       g.phase = 'playing';
       g.lastTick = Date.now();
       setPhase('playing');
-      sound.playClick();
     }
   }, []);
 
@@ -427,14 +422,13 @@ export default function App() {
 
       const idx = g.prisms.findIndex((p) => p.cell === cellIndex);
       if (idx === -1) {
-        // Empty tap penalty breaks combo softly
         if (g.combo > 0) {
           g.combo = 0;
           setCombo(0);
         }
         g.misses += 1;
         setMisses(g.misses);
-        spawnEffect(cellIndex, '×', 'bad');
+        spawnEffect(cellIndex, '×', 'bad', false);
         sound.playMiss();
         return;
       }
@@ -444,7 +438,7 @@ export default function App() {
       if (hitPrism.kind === 'void') {
         g.combo = 0;
         g.misses += 1;
-        spawnEffect(cellIndex, 'VOID!', 'bad');
+        spawnEffect(cellIndex, 'VOID!', 'bad', true);
         sound.playVoid();
 
         if (g.mode === 'survival') {
@@ -466,7 +460,6 @@ export default function App() {
         return;
       }
 
-      // Valid hit!
       g.hits += 1;
       g.combo += 1;
       if (g.combo > g.maxCombo) g.maxCombo = g.combo;
@@ -480,16 +473,15 @@ export default function App() {
 
       if (hitPrism.kind === 'gold' && (g.mode === 'blitz' || g.mode === 'daily')) {
         g.timeLeftMs += 2000;
-        spawnEffect(cellIndex, `+${totalPoints} +2s`, 'gold');
+        spawnEffect(cellIndex, `+${totalPoints} +2s`, 'gold', true);
       } else if (hitPrism.kind === 'echo') {
-        spawnEffect(cellIndex, `+${totalPoints}`, 'echo');
+        spawnEffect(cellIndex, `+${totalPoints}`, 'echo', true);
       } else {
-        spawnEffect(cellIndex, `+${totalPoints}`, isFever ? 'gold' : 'hit');
+        spawnEffect(cellIndex, `+${totalPoints}`, isFever ? 'gold' : 'hit', true);
       }
 
       sound.playHit(g.combo, hitPrism.kind, isFever);
 
-      // Fever charge
       if (!isFever) {
         const gain = hitPrism.kind === 'echo' ? 26 : hitPrism.kind === 'gold' ? 18 : 10;
         g.feverCharge = Math.min(100, g.feverCharge + gain);
@@ -507,7 +499,6 @@ export default function App() {
     [finalizeRun, showToast, spawnEffect, syncHudFromRef]
   );
 
-  // Keyboard bindings
   useEffect(() => {
     const onKeyDown = (e) => {
       if (profileOpen) return;
@@ -539,7 +530,7 @@ export default function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handleCellAction, phase, profileOpen, togglePause]);
+  }, [handleCellAction, mode, phase, profileOpen, startGame, togglePause]);
 
   const handleSaveProfile = async ({ handle, avatar, accent }) => {
     const res = await api.upsertPlayer({ handle, avatar, accent });
@@ -594,7 +585,6 @@ export default function App() {
       }`}
       data-theme={prefs.theme}
     >
-      {/* Ambient Aurora Mesh Layer */}
       <div className="aurora-stage" aria-hidden="true">
         <div className="aurora-orb orb-1" />
         <div className="aurora-orb orb-2" />
@@ -604,49 +594,40 @@ export default function App() {
       </div>
 
       <div className="content-wrap">
-        {/* Top Glass Navbar */}
-        <header className="glass-card topbar">
+        <GlassPanel as="header" className="topbar">
           <div className="brand">
             <div className="brand-mark" aria-hidden="true">
               <Diamond size={20} fill="currentColor" />
             </div>
             <div>
               <h1 className="brand-title">PRISM RUSH</h1>
-              <div className="brand-sub">Glassmorphic Reflex & Combo Arcade</div>
+              <div className="brand-sub">iOS Liquid Glass Reflex Arcade</div>
             </div>
           </div>
 
           <div className="topbar-actions">
-            <button
-              type="button"
-              className="icon-btn"
+            <GlassButton
+              variant="icon"
               aria-label={prefs.soundEnabled ? 'Mute sound' : 'Unmute sound'}
               title={prefs.soundEnabled ? 'Mute sound' : 'Unmute sound'}
               onClick={() => handleUpdatePrefs({ soundEnabled: !prefs.soundEnabled })}
             >
               {prefs.soundEnabled ? <Volume2 size={17} /> : <VolumeX size={17} />}
-            </button>
+            </GlassButton>
 
-            <button
-              type="button"
-              className="icon-btn"
+            <GlassButton
+              variant="icon"
               aria-label="Open settings and badges"
               title="Settings & Badges"
-              onClick={() => {
-                sound.playClick();
-                setProfileOpen(true);
-              }}
+              onClick={() => setProfileOpen(true)}
             >
               <SlidersHorizontal size={17} />
-            </button>
+            </GlassButton>
 
-            <button
-              type="button"
+            <GlassButton
+              variant="ghost"
               className="profile-pill"
-              onClick={() => {
-                sound.playClick();
-                setProfileOpen(true);
-              }}
+              onClick={() => setProfileOpen(true)}
             >
               <span
                 className="profile-avatar"
@@ -658,39 +639,27 @@ export default function App() {
                 {player?.avatar || '💎'}
               </span>
               <span>{player?.handle || 'Player'}</span>
-            </button>
+            </GlassButton>
           </div>
-        </header>
+        </GlassPanel>
 
-        {/* Main Workspace: Game Arena + Live Leaderboard */}
         <main className="main-grid">
-          <section className={`glass-card arena-card ${feverActive ? 'fever' : ''}`}>
+          <GlassPanel
+            as="section"
+            variant="elevated"
+            className={`arena-card ${feverActive ? 'fever' : ''}`}
+          >
             <div className="arena-toolbar">
-              <div className="mode-tabs" role="tablist" aria-label="Game mode">
-                {MODE_OPTIONS.map((m) => {
-                  const Icon = m.icon;
-                  const active = mode === m.id;
-                  return (
-                    <button
-                      key={m.id}
-                      type="button"
-                      role="tab"
-                      aria-selected={active}
-                      className={`mode-tab ${active ? 'active' : ''}`}
-                      onClick={() => {
-                        if (phase === 'playing') return;
-                        setMode(m.id);
-                        setLbMode(m.id);
-                        sound.playClick();
-                      }}
-                      disabled={phase === 'playing'}
-                    >
-                      <Icon size={14} aria-hidden="true" />
-                      <span>{m.label}</span>
-                    </button>
-                  );
-                })}
-              </div>
+              <SegmentedControl
+                items={MODE_OPTIONS}
+                value={mode}
+                onChange={(nextMode) => {
+                  setMode(nextMode);
+                  setLbMode(nextMode);
+                }}
+                ariaLabel="Game mode"
+                disabled={phase === 'playing'}
+              />
 
               <div className="arena-controls">
                 <div className="best-chip" title="Your personal best in this mode">
@@ -699,271 +668,65 @@ export default function App() {
                 </div>
 
                 {(phase === 'playing' || phase === 'paused') && (
-                  <button
-                    type="button"
-                    className="icon-btn"
+                  <GlassButton
+                    variant="icon"
                     onClick={togglePause}
                     aria-label={phase === 'paused' ? 'Resume game' : 'Pause game'}
                     title={phase === 'paused' ? 'Resume (P)' : 'Pause (P)'}
                   >
                     {phase === 'paused' ? <Play size={16} /> : <Pause size={16} />}
-                  </button>
+                  </GlassButton>
                 )}
 
                 {phase !== 'idle' && (
-                  <button
-                    type="button"
-                    className="icon-btn"
+                  <GlassButton
+                    variant="icon"
                     onClick={() => startGame(mode)}
                     aria-label="Restart round"
                     title="Restart"
                   >
                     <RotateCcw size={16} />
-                  </button>
+                  </GlassButton>
                 )}
               </div>
             </div>
 
-            {/* Live HUD Metrics */}
-            <div className="hud-strip">
-              <div className="hud-box">
-                <span className="hud-label">Score</span>
-                <div className="hud-value">{score.toLocaleString()}</div>
-              </div>
+            <GameHud
+              score={score}
+              combo={combo}
+              comboMult={comboMult}
+              mode={mode}
+              lives={lives}
+              timeLeftMs={timeLeftMs}
+              hits={hits}
+              misses={misses}
+              feverActive={feverActive}
+              feverTimeLeft={feverTimeLeft}
+              feverCharge={feverCharge}
+              feverDurationMs={FEVER_DURATION_MS}
+            />
 
-              <div className="hud-box">
-                <span className="hud-label">Combo</span>
-                <div className={`hud-value ${combo >= 5 ? 'combo-hot' : ''}`}>
-                  {combo}
-                  <span style={{ fontSize: '0.82rem', opacity: 0.85 }}>×{comboMult}</span>
-                </div>
-              </div>
-
-              <div className="hud-box">
-                <span className="hud-label">{mode === 'survival' ? 'Lives' : 'Timer'}</span>
-                <div className="hud-value">
-                  {mode === 'survival' ? (
-                    <span className="lives-row" aria-label={`${lives} lives left`}>
-                      {[0, 1, 2].map((i) => (
-                        <Heart
-                          key={i}
-                          size={20}
-                          className={i < lives ? 'heart-on' : 'heart-off'}
-                        />
-                      ))}
-                    </span>
-                  ) : (
-                    `${(timeLeftMs / 1000).toFixed(1)}s`
-                  )}
-                </div>
-              </div>
-
-              <div className="hud-box">
-                <span className="hud-label">Accuracy</span>
-                <div className="hud-value">
-                  {hits + misses > 0
-                    ? `${Math.round((hits / (hits + misses)) * 100)}%`
-                    : '100%'}
-                </div>
-              </div>
-            </div>
-
-            {/* Fever Charge Bar */}
-            <div className="fever-bar-wrap">
-              <div className="fever-meta">
-                {feverActive ? (
-                  <span className="fever-badge">
-                    <Sparkles size={13} aria-hidden="true" />
-                    PRISM FEVER · 2× SCORE ({(feverTimeLeft / 1000).toFixed(1)}s)
-                  </span>
-                ) : (
-                  <span>Fever Gauge</span>
-                )}
-                <span>{feverActive ? 'ACTIVE' : `${Math.round(feverCharge)}%`}</span>
-              </div>
-              <div className="fever-track">
-                <div
-                  className={`fever-fill ${feverActive ? 'active' : ''}`}
-                  style={{
-                    width: `${feverActive ? (feverTimeLeft / FEVER_DURATION_MS) * 100 : feverCharge}%`,
-                  }}
-                />
-              </div>
-            </div>
-
-            {/* 4x4 Frosted Prism Grid */}
-            <div className="board-shell">
-              <div className="prism-grid" role="group" aria-label="Prism game board">
-                {Array.from({ length: 16 }).map((_, cellIdx) => {
-                  const p = prismByCell.get(cellIdx);
-                  const lifeRatio = p ? Math.max(0, 1 - (nowTs - p.spawnAt) / p.ttl) : 0;
-                  const cellEffects = effects.filter((fx) => fx.cell === cellIdx);
-
-                  return (
-                    <button
-                      key={cellIdx}
-                      type="button"
-                      className="prism-cell"
-                      aria-label={p ? `${p.kind} prism at slot ${KEY_MAP[cellIdx]}` : `Empty slot ${KEY_MAP[cellIdx]}`}
-                      disabled={phase !== 'playing'}
-                      onPointerDown={(e) => {
-                        e.preventDefault();
-                        handleCellAction(cellIdx);
-                      }}
-                    >
-                      {prefs.keyHints && (
-                        <span className="key-cap" aria-hidden="true">
-                          {KEY_MAP[cellIdx]}
-                        </span>
-                      )}
-
-                      {p && (
-                        <div className={`prism-orb ${p.kind}`}>
-                          <span
-                            className="prism-ring"
-                            style={{
-                              transform: `scale(${0.7 + lifeRatio * 0.36})`,
-                              opacity: 0.28 + lifeRatio * 0.65,
-                            }}
-                          />
-                          <PrismGlyph kind={p.kind} />
-                          {p.kind === 'gold' && <span className="prism-badge">+2s</span>}
-                          {p.kind === 'void' && <span className="prism-badge">!</span>}
-                        </div>
-                      )}
-
-                      {cellEffects.map((fx) => (
-                        <React.Fragment key={fx.id}>
-                          <span className={`cell-flash ${fx.tone}`} />
-                          <span className={`float-pop ${fx.tone}`}>{fx.text}</span>
-                        </React.Fragment>
-                      ))}
-                    </button>
-                  );
-                })}
-              </div>
-
-              {/* Idle Start Overlay */}
-              {phase === 'idle' && (
-                <div className="board-overlay">
-                  <h2 className="overlay-title">{activeModeObj?.label} Mode</h2>
-                  <p className="overlay-desc">{activeModeObj?.desc}</p>
-                  <div className="prism-legend">
-                    <span className="legend-chip">
-                      <span className="legend-dot crystal" /> Crystal +10
-                    </span>
-                    <span className="legend-chip">
-                      <span className="legend-dot echo" /> Echo +20 / Fever
-                    </span>
-                    <span className="legend-chip">
-                      <span className="legend-dot gold" /> Gold +35 / +2s
-                    </span>
-                    <span className="legend-chip">
-                      <span className="legend-dot void" /> Avoid Void
-                    </span>
-                  </div>
-                  <button
-                    type="button"
-                    className="btn-primary"
-                    onClick={() => startGame(mode)}
-                  >
-                    <Play size={17} fill="currentColor" aria-hidden="true" />
-                    <span>Start Playing</span>
-                  </button>
-                </div>
-              )}
-
-              {/* Pause Overlay */}
-              {phase === 'paused' && (
-                <div className="board-overlay">
-                  <h2 className="overlay-title">Paused</h2>
-                  <p className="overlay-desc">
-                    Take a breather. Press P or Space anytime to jump right back in.
-                  </p>
-                  <div className="btn-row">
-                    <button type="button" className="btn-primary" onClick={togglePause}>
-                      <Play size={16} fill="currentColor" aria-hidden="true" />
-                      <span>Resume</span>
-                    </button>
-                    <button
-                      type="button"
-                      className="btn-secondary"
-                      onClick={() => startGame(mode)}
-                    >
-                      <RotateCcw size={16} aria-hidden="true" />
-                      <span>Restart</span>
-                    </button>
-                  </div>
-                </div>
-              )}
-
-              {/* Game Over Summary Overlay */}
-              {phase === 'gameover' && (
-                <div className="board-overlay">
-                  {lastResult?.isPersonalBest && (
-                    <div className="pb-banner">
-                      <Trophy size={14} aria-hidden="true" />
-                      NEW PERSONAL BEST!
-                    </div>
-                  )}
-                  <h2 className="overlay-title">
-                    {score.toLocaleString()} pts
-                  </h2>
-                  <p className="overlay-desc">
-                    {submitting
-                      ? 'Saving score to SQLite database...'
-                      : lastResult?.rank
-                      ? `Ranked #${lastResult.rank} on the ${mode.toUpperCase()} leaderboard!`
-                      : 'Run complete!'}
-                  </p>
-
-                  <div className="overlay-stats-grid">
-                    <div className="overlay-stat">
-                      <span>Hits</span>
-                      <strong>{lastResult?.hits ?? hits}</strong>
-                    </div>
-                    <div className="overlay-stat">
-                      <span>Max Combo</span>
-                      <strong>{lastResult?.maxCombo ?? maxCombo}x</strong>
-                    </div>
-                    <div className="overlay-stat">
-                      <span>Accuracy</span>
-                      <strong>{lastResult?.accuracy ?? 100}%</strong>
-                    </div>
-                  </div>
-
-                  {lastResult?.newlyUnlocked?.length > 0 && (
-                    <div className="unlock-toast-list">
-                      {lastResult.newlyUnlocked.map((ach) => (
-                        <span key={ach.code} className="unlock-pill">
-                          <Award size={13} aria-hidden="true" />
-                          Unlocked: {ach.title}
-                        </span>
-                      ))}
-                    </div>
-                  )}
-
-                  <div className="btn-row">
-                    <button
-                      type="button"
-                      className="btn-primary"
-                      onClick={() => startGame(mode)}
-                    >
-                      <RotateCcw size={16} aria-hidden="true" />
-                      <span>Play Again</span>
-                    </button>
-                    <button
-                      type="button"
-                      className="btn-secondary"
-                      onClick={() => setProfileOpen(true)}
-                    >
-                      <Award size={16} aria-hidden="true" />
-                      <span>View Badges</span>
-                    </button>
-                  </div>
-                </div>
-              )}
-            </div>
+            <PrismGrid
+              phase={phase}
+              mode={mode}
+              activeModeObj={activeModeObj}
+              prismByCell={prismByCell}
+              nowTs={nowTs}
+              effects={effects}
+              keyHints={prefs.keyHints}
+              keyMap={KEY_MAP}
+              onCellAction={handleCellAction}
+              onStart={startGame}
+              onTogglePause={togglePause}
+              onOpenProfile={() => setProfileOpen(true)}
+              score={score}
+              hits={hits}
+              maxCombo={maxCombo}
+              lastResult={lastResult}
+              submitting={submitting}
+              particleRef={particleRef}
+              reducedMotion={!prefs.motionEnabled}
+            />
 
             <div className="arena-footer">
               <span className="tip-text">
@@ -974,7 +737,7 @@ export default function App() {
                 {dailyMeta?.playersCount ?? 0} daily players · Seed #{dailyMeta?.seed ?? '—'}
               </span>
             </div>
-          </section>
+          </GlassPanel>
 
           <LeaderboardPanel
             activeMode={lbMode}

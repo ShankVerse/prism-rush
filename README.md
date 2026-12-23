@@ -61,6 +61,19 @@ Open **http://localhost:5173** during development.
 
 ---
 
+## Deploy to Vercel
+
+This repository is pre-configured for **Vercel** (`vercel.json` + `api/index.js` serverless Express entrypoint):
+
+1. Go to [vercel.com/new](https://vercel.com/new) and import `ShankVerse/prism-rush`.
+2. Vercel automatically detects `vercel.json`:
+   - **Build Command:** `npm run build`
+   - **Output Directory:** `dist`
+   - **Serverless API:** `/api/*` routes to `api/index.js` (using `/tmp/game.db` on Vercel serverless instances)
+3. Click **Deploy**.
+
+---
+
 ## Controls
 
 - **Mouse / Touch**: Click or tap active prisms on the 4×4 grid.

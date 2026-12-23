@@ -97,8 +97,8 @@ app.get('/api/activity', (req, res) => {
   res.json({ items: getRecentActivity(limit) });
 });
 
-// Serve built frontend
-if (fs.existsSync(distDir)) {
+// Serve built frontend (for local production runs; Vercel serves dist/ via CDN)
+if (!process.env.VERCEL && fs.existsSync(distDir)) {
   app.use(express.static(distDir));
   app.get('/{*splat}', (req, res) => {
     if (req.path.startsWith('/api/')) {
@@ -106,13 +106,17 @@ if (fs.existsSync(distDir)) {
     }
     res.sendFile(path.join(distDir, 'index.html'));
   });
-} else {
+} else if (!process.env.VERCEL) {
   app.get('/', (_req, res) => {
     res.send('PRISM RUSH API is running. Build the frontend with `npm run build` to serve the UI.');
   });
 }
 
-app.listen(PORT, () => {
-  console.log(`\n  PRISM RUSH server running at http://localhost:${PORT}`);
-  console.log(`  Database: SQLite (data/game.db)\n`);
-});
+if (!process.env.VERCEL) {
+  app.listen(PORT, () => {
+    console.log(`\n  PRISM RUSH server running at http://localhost:${PORT}`);
+    console.log(`  Database: SQLite (data/game.db)\n`);
+  });
+}
+
+export default app;

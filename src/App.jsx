@@ -514,6 +514,11 @@ export default function App() {
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) {
         return;
       }
+      if (e.key === 'Enter' && (phase === 'idle' || phase === 'gameover')) {
+        e.preventDefault();
+        startGame(mode);
+        return;
+      }
       if (e.code === 'Space' && (phase === 'playing' || phase === 'paused')) {
         e.preventDefault();
         togglePause();

@@ -4,11 +4,16 @@
   "description": "Prism Rush — Glassmorphic full-stack reflex & combo arcade game with Express and SQLite",
   "type": "module",
   "scripts": {
+    "dev": "node scripts/dev.js",
     "dev:client": "vite",
     "dev:server": "node --watch server/index.js",
     "build": "vite build",
+    "prestart": "vite build",
     "start": "node server/index.js",
     "preview": "vite preview"
+  },
+  "engines": {
+    "node": ">=22.5.0"
   },
   "dependencies": {
     "cors": "^2.8.5",

@@ -10,7 +10,7 @@ const __dirname = path.dirname(__filename);
 export function createDatabase(customDbPath = null) {
   const isVercel = process.env.VERCEL === '1';
   const defaultDir = isVercel ? '/tmp' : path.join(__dirname, '..', 'data');
-  const resolvedPath = customDbPath || path.join(defaultDir, 'game.db');
+  const resolvedPath = customDbPath || process.env.PRISM_DB_PATH || path.join(defaultDir, 'game.db');
   const parentDir = path.dirname(resolvedPath);
 
   if (!fs.existsSync(parentDir)) {

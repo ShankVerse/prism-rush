@@ -322,7 +322,15 @@ app.get('/api/duel/:scoreId', (req, res) => {
   res.json(duel);
 });
 
-if (!process.env.VERCEL && fs.existsSync(distDir)) {
+if (!process.env.VERCEL && !process.env.PRISM_EMBEDDED && fs.existsSync(distDir)) {
+  app.use(express.static(distDir));
+  app.get('/{*splat}', (req, res) => {
+    if (req.path.startsWith('/api/')) {
+      return res.status(404).json({ error: 'API route not found.' });
+    }
+    res.sendFile(path.join(distDir, 'index.html'));
+  });
+} else if (!process.env.VERCEL && process.env.PRISM_EMBEDDED && fs.existsSync(distDir)) {
   app.use(express.static(distDir));
   app.get('/{*splat}', (req, res) => {
     if (req.path.startsWith('/api/')) {
@@ -336,7 +344,7 @@ if (!process.env.VERCEL && fs.existsSync(distDir)) {
   });
 }
 
-if (!process.env.VERCEL) {
+if (!process.env.VERCEL && !process.env.PRISM_EMBEDDED) {
   app.listen(PORT, () => {
     console.log(`\n  PRISM RUSH server running at http://localhost:${PORT}`);
     console.log(`  Database: SQLite (data/game.db)\n`);

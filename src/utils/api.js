@@ -1,4 +1,19 @@
-const BASE = '/api';
+function resolveApiBase() {
+  if (import.meta.env.VITE_API_BASE_URL) {
+    return String(import.meta.env.VITE_API_BASE_URL).replace(/\/$/, '') + '/api';
+  }
+  if (typeof window !== 'undefined') {
+    if (window.prismElectron?.apiBase) {
+      return `${String(window.prismElectron.apiBase).replace(/\/$/, '')}/api`;
+    }
+    if (window.Capacitor?.isNativePlatform?.()) {
+      return 'https://prism-rush-alpha.vercel.app/api';
+    }
+  }
+  return '/api';
+}
+
+const BASE = resolveApiBase();
 const TOKEN_KEY = 'prism_rush_session_token_v1';
 
 export function getSessionToken() {

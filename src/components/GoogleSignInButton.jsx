@@ -8,11 +8,15 @@ export function GoogleSignInButton({
   onLogout,
   compact = false,
 }) {
+  const isNative =
+    typeof window !== 'undefined' &&
+    (Boolean(window.Capacitor?.isNativePlatform?.()) ||
+      Boolean(window.prismElectron?.isElectron));
   const clientId = import.meta.env.VITE_GOOGLE_CLIENT_ID;
   const gsiHostRef = useRef(null);
 
   useEffect(() => {
-    if (!clientId || player?.authProvider === 'google') return;
+    if (isNative || !clientId || player?.authProvider === 'google') return;
     let tries = 0;
     const init = () => {
       if (window.google?.accounts?.id && gsiHostRef.current) {
@@ -52,6 +56,14 @@ export function GoogleSignInButton({
             <span>Sign out</span>
           </GlassButton>
         )}
+      </div>
+    );
+  }
+
+  if (isNative) {
+    return (
+      <div className="google-awaiting-pill" role="status">
+        Using local/handle profile in the native app (Google Sign-In is available on Web/PWA).
       </div>
     );
   }

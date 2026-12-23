@@ -11,6 +11,7 @@ import {
   SlidersHorizontal,
   HelpCircle,
   BookOpen,
+  Download,
 } from 'lucide-react';
 import { api, setSessionToken } from './utils/api.js';
 import { sound } from './utils/audio.js';
@@ -36,6 +37,7 @@ import { LeaderboardPanel } from './components/LeaderboardPanel.jsx';
 import { ProfileModal } from './components/ProfileModal.jsx';
 import { CollectionModal } from './components/CollectionModal.jsx';
 import { ContinueRunModal } from './components/ContinueRunModal.jsx';
+import { DownloadsModal } from './components/DownloadsModal.jsx';
 import { TutorialOverlay } from './components/TutorialOverlay.jsx';
 import { GlassPanel } from './components/ui/GlassPanel.jsx';
 import { GlassButton } from './components/ui/GlassButton.jsx';
@@ -65,6 +67,12 @@ export default function App() {
 
   const [profileOpen, setProfileOpen] = useState(false);
   const [collectionOpen, setCollectionOpen] = useState(false);
+  const [downloadsOpen, setDownloadsOpen] = useState(false);
+  const [installPrompt, setInstallPrompt] = useState(null);
+  const isNativeApp =
+    typeof window !== 'undefined' &&
+    (Boolean(window.Capacitor?.isNativePlatform?.()) ||
+      Boolean(window.prismElectron?.isElectron));
   const [pendingResume, setPendingResume] = useState(null);
   const [resumeCountdown, setResumeCountdown] = useState(0);
   const [tutorialOpen, setTutorialOpen] = useState(() => {
@@ -272,6 +280,28 @@ export default function App() {
     },
     [countryFilter, friendsFilter, timeframe]
   );
+
+  // Capture PWA beforeinstallprompt event on Web
+  useEffect(() => {
+    if (isNativeApp) return;
+    const onPrompt = (e) => {
+      e.preventDefault();
+      setInstallPrompt(e);
+    };
+    window.addEventListener('beforeinstallprompt', onPrompt);
+    return () => window.removeEventListener('beforeinstallprompt', onPrompt);
+  }, [isNativeApp]);
+
+  const handleInstallPwa = useCallback(async () => {
+    if (!installPrompt) return;
+    installPrompt.prompt();
+    const res = await installPrompt.userChoice.catch(() => null);
+    if (res?.outcome === 'accepted') {
+      showToast('Prism Rush installed as Web App!');
+      setDownloadsOpen(false);
+    }
+    setInstallPrompt(null);
+  }, [installPrompt, showToast]);
 
   // Persist active run on visibilitychange, pagehide, and beforeunload
   useEffect(() => {
@@ -1450,6 +1480,17 @@ export default function App() {
           </div>
 
           <div className="topbar-actions">
+            {!isNativeApp && (
+              <GlassButton
+                variant="secondary"
+                className="journey-btn"
+                onClick={() => setDownloadsOpen(true)}
+              >
+                <Download size={15} />
+                <span>Get App</span>
+              </GlassButton>
+            )}
+
             <GlassButton
               variant="secondary"
               className="journey-btn"
@@ -1674,6 +1715,15 @@ export default function App() {
         onContinue={handleConfirmResume}
         onDiscard={handleDiscardResume}
       />
+
+      {!isNativeApp && (
+        <DownloadsModal
+          open={downloadsOpen}
+          onClose={() => setDownloadsOpen(false)}
+          installPrompt={installPrompt}
+          onInstallPwa={handleInstallPwa}
+        />
+      )}
 
       {resumeCountdown > 0 && (
         <div className="resume-countdown-overlay" role="status" aria-live="assertive">

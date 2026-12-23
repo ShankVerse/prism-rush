@@ -8,3 +8,6 @@ data/
 .DS_Store
 npm-debug.log*
 *.bak
+release/
+*.exe
+*.apk

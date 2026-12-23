@@ -81,7 +81,25 @@ function setSessionCookie(res, token) {
   );
 }
 
-app.use(cors({ origin: true, credentials: true }));
+const ALLOWED_ORIGIN_PATTERNS = [
+  /^https:\/\/.*\.vercel\.app$/,
+  /^http:\/\/localhost(:\d+)?$/,
+  /^http:\/\/127\.0\.0\.1(:\d+)?$/,
+  /^https:\/\/localhost(:\d+)?$/,
+  /^capacitor:\/\/localhost$/,
+  /^app:\/\/\.$/,
+];
+
+app.use(
+  cors({
+    origin: (origin, cb) => {
+      if (!origin) return cb(null, true);
+      if (ALLOWED_ORIGIN_PATTERNS.some((re) => re.test(origin))) return cb(null, true);
+      return cb(null, false);
+    },
+    credentials: true,
+  })
+);
 app.use(express.json({ limit: '96kb' }));
 
 // Lightweight in-memory sliding-window rate limiter for write endpoints

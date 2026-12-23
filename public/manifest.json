@@ -1,0 +1,28 @@
+{
+  "name": "PRISM RUSH — Liquid Glass Arcade",
+  "short_name": "PRISM RUSH",
+  "description": "Full-stack iOS Liquid Glass reflex & combo arcade game with 7 modes, bosses, fusions, and leaderboards.",
+  "start_url": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#060916",
+  "theme_color": "#060916",
+  "icons": [
+    {
+      "src": "/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    },
+    {
+      "src": "/icons/maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}

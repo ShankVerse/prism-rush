@@ -8,3 +8,14 @@ createRoot(document.getElementById('root')).render(
     <App />
   </React.StrictMode>
 );
+
+// Register PWA Service Worker on Web production only (skip inside Electron/Capacitor)
+const isNative =
+  Boolean(window.Capacitor?.isNativePlatform?.()) ||
+  Boolean(window.prismElectron?.isElectron);
+
+if (!isNative && import.meta.env.PROD && 'serviceWorker' in navigator) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('/sw.js').catch(() => {});
+  });
+}

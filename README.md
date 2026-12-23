@@ -20,7 +20,7 @@ A full-stack **iOS Liquid Glass** reflex & combo arcade game built with **React 
 | **Windows (Portable)** | [Prism-Rush-Portable.exe](https://github.com/ShankVerse/prism-rush/releases/latest/download/Prism-Rush-Portable.exe) | Zero install, offline play + permanent local SQLite DB |
 | **Windows (Setup)** | [Releases Page](https://github.com/ShankVerse/prism-rush/releases/latest) | One-click NSIS installer (`Prism-Rush-Setup.exe`) |
 | **Web App (PWA)** | [prism-rush-alpha.vercel.app](https://prism-rush-alpha.vercel.app) | Click **Get App → Install** or browser Install icon |
-| **Android** | [Releases Page](https://github.com/ShankVerse/prism-rush/releases/latest) | Native Capacitor project ready in `android/` |
+| **Android** | [Prism-Rush-Android.apk](https://github.com/ShankVerse/prism-rush/releases/latest/download/Prism-Rush-Android.apk) | Android 8+ • Built automatically via GitHub Actions; enable “Install unknown apps” when sideloading |
 
 ---
 
@@ -100,6 +100,12 @@ npm install
 | `npm run win:build` | Builds `release/Prism-Rush-Portable.exe` & `release/Prism-Rush-Setup.exe` |
 | `npm run android:sync` | Builds `dist/` and syncs to `android/` via Capacitor |
 | `npm run android:open` | Opens `android/` in Android Studio |
+
+### Automated Android APK Build (GitHub Actions)
+
+Every push to `main` touching `src/`, `public/`, `android/`, `capacitor.config.json`, `package.json`, or `.github/workflows/android-apk.yml` (and manual **workflow_dispatch**) automatically builds `release/Prism-Rush-Android.apk` on Ubuntu using **Node.js 24** + **Java 21 (Temurin)**, uploads it as the `Prism-Rush-Android-APK` workflow artifact, and attaches it to the `v2.0.0` GitHub Release.
+
+Watch or trigger builds at: **https://github.com/ShankVerse/prism-rush/actions**
 
 ---
 

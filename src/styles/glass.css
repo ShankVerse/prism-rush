@@ -2284,3 +2284,12 @@ body {
     grid-template-columns: 1fr;
   }
 }
+
+
+/* ---- Android Safe-Area Insets (notches & gesture bars) ---- */
+.app-shell {
+  padding-top: max(22px, calc(env(safe-area-inset-top) + 12px));
+  padding-bottom: max(36px, calc(env(safe-area-inset-bottom) + 18px));
+  padding-left: max(clamp(14px, 3vw, 38px), env(safe-area-inset-left));
+  padding-right: max(clamp(14px, 3vw, 38px), env(safe-area-inset-right));
+}

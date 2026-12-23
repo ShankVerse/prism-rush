@@ -292,6 +292,85 @@ export default function App() {
     return () => window.removeEventListener('beforeinstallprompt', onPrompt);
   }, [isNativeApp]);
 
+  // Ref for native hardware backButton handler (keeps listener mounted without churn)
+  const navStateRef = useRef({});
+  navStateRef.current = {
+    profileOpen,
+    collectionOpen,
+    downloadsOpen,
+    tutorialOpen,
+    pendingResume,
+    phase,
+    showToast,
+    saveActiveRunSnapshot,
+    closeAllModals: () => {
+      if (profileOpen) { setProfileOpen(false); return true; }
+      if (collectionOpen) { setCollectionOpen(false); return true; }
+      if (downloadsOpen) { setDownloadsOpen(false); return true; }
+      if (tutorialOpen) { closeTutorial(); return true; }
+      return false;
+    },
+    pauseGame: () => {
+      const g = gameRef.current;
+      if (g.phase === 'playing') {
+        g.phase = 'paused';
+        sound.stopAllLoops();
+        setPhase('paused');
+        saveActiveRunSnapshot(true);
+        return true;
+      }
+      return false;
+    },
+  };
+
+  // Capacitor Android StatusBar + Hardware Back Button
+  useEffect(() => {
+    if (!window.Capacitor?.isNativePlatform?.()) return;
+    let removeBackListener = null;
+    let lastBackPress = 0;
+    let cancelled = false;
+
+    async function setupNative() {
+      try {
+        if (window.Capacitor?.getPlatform?.() === 'android') {
+          const { StatusBar, Style } = await import('@capacitor/status-bar');
+          if (!cancelled) {
+            await StatusBar.setStyle({ style: Style.Dark }).catch(() => {});
+            await StatusBar.setBackgroundColor({ color: '#070b1a' }).catch(() => {});
+          }
+        }
+      } catch {
+        // ignore if plugin unavailable
+      }
+
+      try {
+        const { App: CapApp } = await import('@capacitor/app');
+        if (cancelled) return;
+        const handle = await CapApp.addListener('backButton', () => {
+          const st = navStateRef.current;
+          if (st.closeAllModals()) return;
+          if (st.pauseGame()) return;
+          const now = Date.now();
+          if (now - lastBackPress < 2000) {
+            CapApp.exitApp();
+          } else {
+            lastBackPress = now;
+            st.showToast('Press back again to exit');
+          }
+        });
+        removeBackListener = () => handle.remove();
+      } catch {
+        // ignore if plugin unavailable
+      }
+    }
+
+    setupNative();
+    return () => {
+      cancelled = true;
+      removeBackListener?.();
+    };
+  }, []);
+
   const handleInstallPwa = useCallback(async () => {
     if (!installPrompt) return;
     installPrompt.prompt();

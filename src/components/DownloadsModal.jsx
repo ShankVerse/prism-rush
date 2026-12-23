@@ -5,6 +5,8 @@ import { GlassButton } from './ui/GlassButton.jsx';
 
 const WINDOWS_PORTABLE_URL =
   'https://github.com/ShankVerse/prism-rush/releases/latest/download/Prism-Rush-Portable.exe';
+const ANDROID_APK_URL =
+  'https://github.com/ShankVerse/prism-rush/releases/latest/download/Prism-Rush-Android.apk';
 const RELEASES_LATEST_URL =
   'https://github.com/ShankVerse/prism-rush/releases/latest';
 
@@ -80,19 +82,21 @@ export const DownloadsModal = memo(function DownloadsModal({
             <Smartphone size={22} />
           </div>
           <h3>Android App (.apk)</h3>
-          <p>Native Capacitor wrapper with touch-tuned controls and haptic feedback.</p>
+          <p>Native Capacitor build with touch-tuned controls and haptic feedback.</p>
           <a
-            href={RELEASES_LATEST_URL}
-            className="glass-btn glass-btn--secondary download-link"
+            href={ANDROID_APK_URL}
+            className="glass-btn glass-btn--primary download-link"
             target="_blank"
             rel="noreferrer"
           >
             <span className="glass-btn-content">
-              <ExternalLink size={15} />
-              <span>View Android Release</span>
+              <Download size={15} />
+              <span>Download Android .apk</span>
             </span>
           </a>
-          <span className="pwa-hint">Enable “Install unknown apps” if sideloading the APK.</span>
+          <span className="pwa-hint">
+            Android 8+ • Enable “Install unknown apps” when installing APK
+          </span>
         </div>
       </div>
     </GlassModal>

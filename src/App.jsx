@@ -1,8 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  Flame,
-  Shield,
-  Calendar,
   Trophy,
   Play,
   Pause,
@@ -12,28 +9,34 @@ import {
   Sparkles,
   Diamond,
   SlidersHorizontal,
+  HelpCircle,
 } from 'lucide-react';
 import { api } from './utils/api.js';
 import { sound } from './utils/audio.js';
 import { createSeededRandom } from './utils/seededRandom.js';
+import {
+  KEY_MAP,
+  FEVER_DURATION_MS,
+  PLAYER_STORAGE_KEY,
+  TUTORIAL_STORAGE_KEY,
+  MODE_OPTIONS,
+  BLITZ_DURATIONS,
+  RHYTHM_DIFFICULTIES,
+  EVOLUTION_TIERS,
+  DYNAMIC_EVENTS,
+  PUZZLE_OBJECTIVES,
+  BOSS_PHASES,
+  evaluateHitTiming,
+  getFusionMatch,
+} from './game/constants.js';
 import { GameHud } from './components/GameHud.jsx';
 import { PrismGrid } from './components/PrismGrid.jsx';
 import { LeaderboardPanel } from './components/LeaderboardPanel.jsx';
 import { ProfileModal } from './components/ProfileModal.jsx';
+import { TutorialOverlay } from './components/TutorialOverlay.jsx';
 import { GlassPanel } from './components/ui/GlassPanel.jsx';
 import { GlassButton } from './components/ui/GlassButton.jsx';
 import { SegmentedControl } from './components/ui/SegmentedControl.jsx';
-
-const KEY_MAP = ['1', '2', '3', '4', 'Q', 'W', 'E', 'R', 'A', 'S', 'D', 'F', 'Z', 'X', 'C', 'V'];
-const BLITZ_DURATION_MS = 45000;
-const FEVER_DURATION_MS = 6000;
-const PLAYER_STORAGE_KEY = 'prism_rush_handle_v1';
-
-const MODE_OPTIONS = [
-  { id: 'blitz', label: 'Blitz', desc: '45s rush · Golden prisms add +2s', icon: Flame },
-  { id: 'survival', label: 'Survival', desc: '3 lives · Tempo climbs endlessly', icon: Shield },
-  { id: 'daily', label: 'Daily Seed', desc: 'Same pattern for everyone today', icon: Calendar },
-];
 
 export default function App() {
   const [player, setPlayer] = useState(null);
@@ -42,12 +45,21 @@ export default function App() {
   const [dailyMeta, setDailyMeta] = useState(null);
 
   const [mode, setMode] = useState('blitz');
+  const [blitzDuration, setBlitzDuration] = useState(60000);
+  const [rhythmDiff, setRhythmDiff] = useState('groove');
   const [lbMode, setLbMode] = useState('blitz');
   const [leaderboard, setLeaderboard] = useState([]);
   const [activity, setActivity] = useState([]);
   const [lbLoading, setLbLoading] = useState(true);
 
   const [profileOpen, setProfileOpen] = useState(false);
+  const [tutorialOpen, setTutorialOpen] = useState(() => {
+    try {
+      return !localStorage.getItem(TUTORIAL_STORAGE_KEY);
+    } catch {
+      return false;
+    }
+  });
   const [toast, setToast] = useState('');
 
   const [phase, setPhase] = useState('idle');
@@ -57,7 +69,7 @@ export default function App() {
   const [hits, setHits] = useState(0);
   const [misses, setMisses] = useState(0);
   const [lives, setLives] = useState(3);
-  const [timeLeftMs, setTimeLeftMs] = useState(BLITZ_DURATION_MS);
+  const [timeLeftMs, setTimeLeftMs] = useState(60000);
   const [feverCharge, setFeverCharge] = useState(0);
   const [feverActive, setFeverActive] = useState(false);
   const [feverTimeLeft, setFeverTimeLeft] = useState(0);
@@ -66,6 +78,12 @@ export default function App() {
   const [nowTs, setNowTs] = useState(Date.now());
   const [lastResult, setLastResult] = useState(null);
   const [submitting, setSubmitting] = useState(false);
+
+  const [bossState, setBossState] = useState(null);
+  const [activeEventState, setActiveEventState] = useState(null);
+  const [puzzleObjState, setPuzzleObjState] = useState(null);
+  const [puzzleProgress, setPuzzleProgress] = useState(0);
+  const [beatStreak, setBeatStreak] = useState(0);
 
   const particleRef = useRef(null);
 
@@ -78,7 +96,7 @@ export default function App() {
     hits: 0,
     misses: 0,
     lives: 3,
-    timeLeftMs: BLITZ_DURATION_MS,
+    timeLeftMs: 60000,
     elapsedMs: 0,
     feverCharge: 0,
     feverTimeLeft: 0,
@@ -90,6 +108,19 @@ export default function App() {
     rng: Math.random,
     lastTick: 0,
     submitted: false,
+    prevSpecial: null,
+    boss: null,
+    nextBossAtHits: 18,
+    bossWaveIdx: 0,
+    activeEvent: null,
+    eventCooldownMs: 9000,
+    puzzleObj: null,
+    puzzleProg: 0,
+    puzzleIdx: 0,
+    rhythmBpm: 120,
+    beatStreak: 0,
+    adaptiveScale: 1.0,
+    avgReactionMs: 700,
   });
 
   const toastTimerRef = useRef(null);
@@ -99,11 +130,21 @@ export default function App() {
     toastTimerRef.current = setTimeout(() => setToast(''), 2600);
   }, []);
 
+  const closeTutorial = useCallback(() => {
+    setTutorialOpen(false);
+    try {
+      localStorage.setItem(TUTORIAL_STORAGE_KEY, '1');
+    } catch {
+      // ignore
+    }
+  }, []);
+
   const refreshLeaderboard = useCallback(async (targetMode) => {
+    const queryMode = targetMode === 'practice' ? 'blitz' : targetMode;
     setLbLoading(true);
     try {
       const [lb, act] = await Promise.all([
-        api.getLeaderboard(targetMode, 15),
+        api.getLeaderboard(queryMode, 15),
         api.getActivity(8),
       ]);
       setLeaderboard(lb.entries || []);
@@ -128,7 +169,10 @@ export default function App() {
         setHealth(healthRes);
         setPlayer(playerRes.player);
         setStats(playerRes.stats);
-        sound.setEnabled(playerRes.player.preferences.soundEnabled);
+        const prefs = playerRes.player.preferences;
+        sound.setEnabled(prefs.soundEnabled);
+        sound.setMusicVolume(prefs.musicVolume ?? 0.65);
+        sound.setSfxVolume(prefs.sfxVolume ?? 0.85);
 
         const dailyRes = await api.getDaily(playerRes.player.id);
         if (!cancelled) setDailyMeta(dailyRes);
@@ -140,6 +184,7 @@ export default function App() {
     init();
     return () => {
       cancelled = true;
+      sound.stopAllLoops();
     };
   }, [refreshLeaderboard, showToast]);
 
@@ -149,7 +194,7 @@ export default function App() {
 
   const spawnEffect = useCallback((cell, text, tone = 'hit', withBurst = false) => {
     const id = gameRef.current.nextEffectId++;
-    setEffects((prev) => [...prev.slice(-14), { id, cell, text, tone }]);
+    setEffects((prev) => [...prev.slice(-16), { id, cell, text, tone }]);
     if (withBurst) {
       particleRef.current?.burst(cell, tone);
     }
@@ -163,9 +208,12 @@ export default function App() {
       if (snapshot.submitted) return;
       snapshot.submitted = true;
       snapshot.phase = 'gameover';
+      sound.stopAllLoops();
       setPhase('gameover');
       setPrisms([]);
       setFeverActive(false);
+      setBossState(null);
+      setActiveEventState(null);
 
       const attempts = snapshot.hits + snapshot.misses;
       const accuracy = attempts > 0 ? Number(((snapshot.hits / attempts) * 100).toFixed(1)) : 100;
@@ -181,7 +229,8 @@ export default function App() {
         newlyUnlocked: [],
       });
 
-      if (!player) {
+      // Adaptive Practice never affects leaderboards or database
+      if (!player || snapshot.mode === 'practice') {
         sound.playGameOver(false);
         return;
       }
@@ -221,7 +270,11 @@ export default function App() {
         setActivity(actRes.items || []);
         setDailyMeta(dailyRes);
         setHealth(healthRes);
-        sound.playGameOver(res.isPersonalBest);
+        if (res.newlyUnlocked?.length > 0) {
+          sound.playAchievement();
+        } else {
+          sound.playGameOver(res.isPersonalBest);
+        }
         if (res.isPersonalBest) {
           showToast('New Personal Best saved to SQLite!');
         }
@@ -247,29 +300,53 @@ export default function App() {
     const cell = free[Math.floor(g.rng() * free.length)];
     const r = g.rng();
     const isFever = g.feverTimeLeft > 0;
+    const evtId = g.activeEvent?.id;
     const progress = Math.min(1, g.elapsedMs / 55000);
 
     let kind = 'crystal';
-    if (r < (isFever ? 0.2 : 0.11)) {
+    const goldThreshold = evtId === 'golden_rush' ? 0.34 : isFever ? 0.22 : 0.11;
+    const voidThreshold = evtId === 'void_invasion' ? 0.72 : 0.86 - progress * 0.08;
+
+    if (r < goldThreshold) {
       kind = 'gold';
-    } else if (r < (isFever ? 0.36 : 0.26)) {
+    } else if (r < goldThreshold + 0.14) {
       kind = 'echo';
-    } else if (!isFever && r > 0.85 - progress * 0.08) {
+    } else if (r < goldThreshold + 0.21) {
+      kind = 'nova';
+    } else if (r < goldThreshold + 0.27 && g.mode !== 'survival' && g.mode !== 'one_life') {
+      kind = 'chrono';
+    } else if (!isFever && r > voidThreshold) {
       kind = 'void';
     }
 
-    const baseTtl = Math.max(920, 2050 - progress * 720);
-    const ttl =
-      kind === 'gold'
-        ? Math.max(850, baseTtl * 0.82)
-        : kind === 'void'
-        ? Math.max(1050, baseTtl * 0.92)
-        : baseTtl;
+    // Evolution tier scales with combo & progression
+    let tier = 0;
+    if (kind !== 'void') {
+      const evoRoll = g.rng();
+      if (g.combo >= 18 && evoRoll < 0.18) tier = 3;
+      else if (g.combo >= 10 && evoRoll < 0.28) tier = 2;
+      else if (g.combo >= 4 && evoRoll < 0.36) tier = 1;
+    }
+
+    const evoDef = EVOLUTION_TIERS[tier];
+    const baseRaw =
+      g.mode === 'practice'
+        ? Math.max(1050, Math.min(2500, 2000 * g.adaptiveScale))
+        : Math.max(920, 2050 - progress * 720);
+
+    const warpScale = evtId === 'time_warp' ? 1.4 : 1.0;
+    const ttl = Math.round(
+      baseRaw *
+        evoDef.ttlScale *
+        warpScale *
+        (kind === 'gold' ? 0.85 : kind === 'void' ? 0.94 : 1)
+    );
 
     g.prisms.push({
       id: g.nextPrismId++,
       cell,
       kind,
+      tier,
       spawnAt: now,
       ttl,
     });
@@ -288,9 +365,53 @@ export default function App() {
     setFeverTimeLeft(Math.max(0, g.feverTimeLeft));
     setFeverActive(g.feverTimeLeft > 0);
     setPrisms([...g.prisms]);
+    setBossState(g.boss ? { ...g.boss } : null);
+    setActiveEventState(g.activeEvent ? { ...g.activeEvent } : null);
+    setPuzzleObjState(g.puzzleObj ? { ...g.puzzleObj } : null);
+    setPuzzleProgress(g.puzzleProg);
+    setBeatStreak(g.beatStreak);
     setNowTs(now);
   }, []);
 
+  const triggerDynamicEvent = useCallback(() => {
+    const g = gameRef.current;
+    if (g.activeEvent || g.mode === 'practice') return;
+    const def = DYNAMIC_EVENTS[Math.floor(g.rng() * DYNAMIC_EVENTS.length)];
+    g.activeEvent = { ...def, remainingMs: def.durationMs };
+    sound.playEventBanner();
+    showToast(`${def.label}: ${def.desc}`);
+
+    if (def.id === 'position_swap' && g.prisms.length > 1) {
+      const cells = g.prisms.map((p) => p.cell);
+      for (let i = cells.length - 1; i > 0; i -= 1) {
+        const j = Math.floor(g.rng() * (i + 1));
+        [cells[i], cells[j]] = [cells[j], cells[i]];
+      }
+      g.prisms.forEach((p, idx) => {
+        p.cell = cells[idx];
+      });
+    }
+  }, [showToast]);
+
+  const spawnBossEncounter = useCallback(() => {
+    const g = gameRef.current;
+    const def = BOSS_PHASES[Math.min(BOSS_PHASES.length - 1, g.bossWaveIdx)];
+    g.bossWaveIdx += 1;
+    const weakPointCell = Math.floor(g.rng() * 16);
+    g.boss = {
+      name: def.name,
+      hp: def.maxHp,
+      maxHp: def.maxHp,
+      reward: def.reward,
+      phase: g.bossWaveIdx,
+      weakPointCell,
+    };
+    sound.setBossIntensity(true);
+    sound.playEventBanner();
+    showToast(`BOSS WAVE: ${def.name}! Hit glowing weak-point!`);
+  }, [showToast]);
+
+  // Main 60fps requestAnimationFrame loop
   useEffect(() => {
     let rafId = 0;
     const loop = () => {
@@ -301,11 +422,27 @@ export default function App() {
         g.lastTick = now;
         g.elapsedMs += dt;
 
+        // Fever countdown
         if (g.feverTimeLeft > 0) {
           g.feverTimeLeft = Math.max(0, g.feverTimeLeft - dt);
         }
 
-        if (g.mode === 'blitz' || g.mode === 'daily') {
+        // Dynamic Event countdown & scheduler
+        if (g.activeEvent) {
+          g.activeEvent.remainingMs = Math.max(0, g.activeEvent.remainingMs - dt);
+          if (g.activeEvent.remainingMs <= 0) {
+            g.activeEvent = null;
+            g.eventCooldownMs = 11000;
+          }
+        } else if (g.elapsedMs > 9000) {
+          g.eventCooldownMs -= dt;
+          if (g.eventCooldownMs <= 0) {
+            triggerDynamicEvent();
+          }
+        }
+
+        // Timed modes countdown
+        if (g.mode === 'blitz' || g.mode === 'daily' || g.mode === 'puzzle' || g.mode === 'rhythm') {
           g.timeLeftMs = Math.max(0, g.timeLeftMs - dt);
           if (g.timeLeftMs <= 0) {
             g.prisms = [];
@@ -316,15 +453,20 @@ export default function App() {
           }
         }
 
+        // Expire old prisms
         const remaining = [];
         for (const p of g.prisms) {
           if (now - p.spawnAt >= p.ttl) {
             if (p.kind !== 'void') {
               g.misses += 1;
               g.combo = 0;
+              g.beatStreak = 0;
+              if (g.mode === 'practice') {
+                g.adaptiveScale = Math.min(1.45, g.adaptiveScale + 0.06);
+              }
               spawnEffect(p.cell, 'MISS', 'bad', false);
               sound.playMiss();
-              if (g.mode === 'survival') {
+              if (g.mode === 'survival' || g.mode === 'one_life') {
                 g.lives = Math.max(0, g.lives - 1);
                 if (g.lives <= 0) {
                   g.prisms = [];
@@ -341,17 +483,31 @@ export default function App() {
         }
         g.prisms = remaining;
 
+        // Adaptive / Rhythm / Standard spawn interval
         const progress = Math.min(1, g.elapsedMs / 55000);
-        const interval =
+        let interval =
           g.feverTimeLeft > 0
-            ? Math.max(320, 480 - progress * 100)
-            : Math.max(380, 820 - progress * 340);
+            ? Math.max(300, 460 - progress * 100)
+            : Math.max(360, 820 - progress * 340);
+
+        if (g.mode === 'rhythm') {
+          interval = Math.round(60000 / g.rhythmBpm);
+        } else if (g.mode === 'practice') {
+          interval = Math.round(780 * g.adaptiveScale);
+        }
+
+        if (g.activeEvent?.id === 'double_spawn') {
+          interval = Math.round(interval * 0.65);
+        }
 
         g.spawnAcc += dt;
-        const maxActive = g.feverTimeLeft > 0 ? 5 : 4;
+        const maxActive = g.activeEvent?.id === 'double_spawn' ? 6 : g.feverTimeLeft > 0 ? 5 : 4;
         if (g.spawnAcc >= interval && g.prisms.length < maxActive) {
           g.spawnAcc = 0;
           spawnPrism(now);
+          if (g.activeEvent?.id === 'double_spawn' && g.prisms.length < maxActive) {
+            spawnPrism(now + 1);
+          }
         }
 
         syncHudFromRef(now);
@@ -361,15 +517,26 @@ export default function App() {
 
     rafId = requestAnimationFrame(loop);
     return () => cancelAnimationFrame(rafId);
-  }, [finalizeRun, spawnEffect, spawnPrism, syncHudFromRef]);
+  }, [finalizeRun, spawnEffect, spawnPrism, syncHudFromRef, triggerDynamicEvent]);
 
   const startGame = useCallback(
     (targetMode = mode) => {
+      sound.stopAllLoops();
       sound.ensureContext();
       sound.playStart();
+      sound.startAmbient();
+
       const g = gameRef.current;
       const now = Date.now();
       const seed = dailyMeta?.seed ?? 20261223;
+      const rhythmPreset = RHYTHM_DIFFICULTIES.find((d) => d.id === rhythmDiff) || RHYTHM_DIFFICULTIES[1];
+
+      const startDuration =
+        targetMode === 'blitz'
+          ? blitzDuration
+          : targetMode === 'daily'
+          ? 45000
+          : 60000;
 
       g.phase = 'playing';
       g.mode = targetMode;
@@ -378,20 +545,41 @@ export default function App() {
       g.maxCombo = 0;
       g.hits = 0;
       g.misses = 0;
-      g.lives = 3;
-      g.timeLeftMs = BLITZ_DURATION_MS;
+      g.lives = targetMode === 'one_life' ? 1 : 3;
+      g.timeLeftMs = startDuration;
       g.elapsedMs = 0;
       g.feverCharge = 0;
       g.feverTimeLeft = 0;
       g.feverCount = 0;
       g.prisms = [];
       g.spawnAcc = 0;
-      g.rng = targetMode === 'daily' ? createSeededRandom(seed) : Math.random;
+      g.rng =
+        targetMode === 'daily'
+          ? createSeededRandom(seed)
+          : targetMode === 'puzzle' || targetMode === 'rhythm'
+          ? createSeededRandom(seed + targetMode.length * 97)
+          : Math.random;
       g.lastTick = now;
       g.submitted = false;
+      g.prevSpecial = null;
+      g.boss = null;
+      g.nextBossAtHits = 18;
+      g.bossWaveIdx = 0;
+      g.activeEvent = null;
+      g.eventCooldownMs = 9500;
+      g.puzzleIdx = 0;
+      g.puzzleObj = targetMode === 'puzzle' ? PUZZLE_OBJECTIVES[0] : null;
+      g.puzzleProg = 0;
+      g.rhythmBpm = rhythmPreset.bpm;
+      g.beatStreak = 0;
+      g.adaptiveScale = 1.0;
+
+      if (targetMode === 'rhythm') {
+        sound.startRhythmPulse(rhythmPreset.bpm);
+      }
 
       setMode(targetMode);
-      setLbMode(targetMode);
+      if (targetMode !== 'practice') setLbMode(targetMode);
       setPhase('playing');
       setEffects([]);
       setLastResult(null);
@@ -400,20 +588,191 @@ export default function App() {
       spawnPrism(now + 10);
       syncHudFromRef(now);
     },
-    [dailyMeta, mode, spawnPrism, syncHudFromRef]
+    [blitzDuration, dailyMeta, mode, rhythmDiff, spawnPrism, syncHudFromRef]
   );
 
   const togglePause = useCallback(() => {
     const g = gameRef.current;
     if (g.phase === 'playing') {
       g.phase = 'paused';
+      sound.stopAllLoops();
       setPhase('paused');
     } else if (g.phase === 'paused') {
       g.phase = 'playing';
       g.lastTick = Date.now();
+      sound.startAmbient();
+      if (g.mode === 'rhythm') sound.startRhythmPulse(g.rhythmBpm);
+      if (g.boss) sound.setBossIntensity(true);
       setPhase('playing');
     }
   }, []);
+
+  const scoreSinglePrism = useCallback(
+    (hitPrism, now, chainDepth = 0) => {
+      const g = gameRef.current;
+      const lifeRatio = Math.max(0, 1 - (now - hitPrism.spawnAt) / hitPrism.ttl);
+      const timing = chainDepth > 0 ? { label: 'CHAIN', mult: 1.0, tone: 'echo', feverBonus: 2 } : evaluateHitTiming(lifeRatio);
+      const evoDef = EVOLUTION_TIERS[hitPrism.tier || 0];
+
+      g.hits += 1;
+      g.combo += 1;
+      if (g.combo > g.maxCombo) g.maxCombo = g.combo;
+      if (g.mode === 'rhythm') g.beatStreak += 1;
+
+      if (g.mode === 'practice') {
+        const reaction = now - hitPrism.spawnAt;
+        g.avgReactionMs = g.avgReactionMs * 0.75 + reaction * 0.25;
+        if (g.avgReactionMs < 550 && g.combo >= 4) {
+          g.adaptiveScale = Math.max(0.72, g.adaptiveScale - 0.04);
+        }
+      }
+
+      const isFever = g.feverTimeLeft > 0;
+      const mult = g.combo >= 20 ? 5 : g.combo >= 12 ? 3 : g.combo >= 5 ? 2 : 1;
+      const modeMult = g.mode === 'one_life' ? 2 : g.mode === 'survival' && g.lives === 1 ? 1.35 : 1;
+      const basePoints =
+        hitPrism.kind === 'gold'
+          ? 35
+          : hitPrism.kind === 'chrono'
+          ? 28
+          : hitPrism.kind === 'nova'
+          ? 25
+          : hitPrism.kind === 'echo'
+          ? 20
+          : 10;
+
+      const totalPoints = Math.round(
+        basePoints * mult * timing.mult * evoDef.mult * modeMult * (isFever ? 2 : 1)
+      );
+      g.score += totalPoints;
+
+      // Time bonuses
+      if (hitPrism.kind === 'gold' && (g.mode === 'blitz' || g.mode === 'daily' || g.mode === 'puzzle')) {
+        g.timeLeftMs += 2000;
+      } else if (hitPrism.kind === 'chrono' && (g.mode === 'blitz' || g.mode === 'daily' || g.mode === 'puzzle' || g.mode === 'rhythm')) {
+        g.timeLeftMs += 2500;
+      }
+
+      const labelTag = timing.label === 'PERFECT' ? `PERFECT +${totalPoints}` : `+${totalPoints}`;
+      const fxTone = hitPrism.kind === 'gold' ? 'gold' : hitPrism.kind === 'echo' || hitPrism.kind === 'nova' ? 'echo' : timing.tone;
+      spawnEffect(hitPrism.cell, labelTag, fxTone, true);
+
+      if (evoDef.tier > 0 && chainDepth === 0) {
+        sound.playEvolution(evoDef.tier);
+      } else {
+        sound.playHit(g.combo, hitPrism.kind, isFever, timing.label);
+      }
+
+      // Check Fusion (Nova / Echo / Chrono / Gold)
+      if (chainDepth === 0 && ['nova', 'echo', 'chrono', 'gold'].includes(hitPrism.kind)) {
+        const fusion = getFusionMatch(g.prevSpecial, hitPrism.kind);
+        if (fusion) {
+          g.score += fusion.bonus;
+          g.feverCharge = Math.min(100, g.feverCharge + fusion.feverGain);
+          if (fusion.timeBonus > 0 && (g.mode === 'blitz' || g.mode === 'daily' || g.mode === 'puzzle')) {
+            g.timeLeftMs += fusion.timeBonus;
+          }
+          g.prevSpecial = null;
+          sound.playFusion();
+          showToast(fusion.label);
+        } else {
+          g.prevSpecial = hitPrism.kind;
+        }
+      }
+
+      // Nova orthogonal burst (strict chainDepth === 0 cap — zero infinite loops!)
+      if (hitPrism.kind === 'nova' && chainDepth === 0) {
+        const r = Math.floor(hitPrism.cell / 4);
+        const c = hitPrism.cell % 4;
+        const adj = [
+          r > 0 ? hitPrism.cell - 4 : -1,
+          r < 3 ? hitPrism.cell + 4 : -1,
+          c > 0 ? hitPrism.cell - 1 : -1,
+          c < 3 ? hitPrism.cell + 1 : -1,
+        ].filter((x) => x >= 0);
+
+        const toChain = [];
+        g.prisms = g.prisms.filter((other) => {
+          if (other.kind !== 'void' && adj.includes(other.cell)) {
+            toChain.push(other);
+            return false;
+          }
+          return true;
+        });
+        for (const chained of toChain) {
+          scoreSinglePrism(chained, now, 1);
+        }
+      }
+
+      // Boss damage & weak point bonus
+      if (g.boss) {
+        const dmg = hitPrism.cell === g.boss.weakPointCell ? 2 : 1;
+        g.boss.hp = Math.max(0, g.boss.hp - dmg);
+        if (dmg === 2) {
+          sound.playBossHit();
+          g.boss.weakPointCell = Math.floor(g.rng() * 16);
+        }
+        if (g.boss.hp <= 0) {
+          g.score += g.boss.reward;
+          sound.setBossIntensity(false);
+          sound.playBossDefeat();
+          showToast(`BOSS DEFEATED! +${g.boss.reward} pts`);
+          g.boss = null;
+          g.nextBossAtHits = g.hits + 20;
+        }
+      } else if ((g.mode === 'survival' || g.mode === 'one_life') && g.hits >= g.nextBossAtHits) {
+        spawnBossEncounter();
+      }
+
+      // Puzzle Rush objective progress
+      if (g.mode === 'puzzle' && g.puzzleObj) {
+        const o = g.puzzleObj;
+        if (
+          (o.kind === 'echo' && hitPrism.kind === 'echo') ||
+          (o.kind === 'gold' && hitPrism.kind === 'gold') ||
+          (o.kind === 'special' && (hitPrism.kind === 'nova' || hitPrism.kind === 'chrono')) ||
+          (o.kind === 'perfect' && timing.label === 'PERFECT')
+        ) {
+          g.puzzleProg += 1;
+        } else if (o.kind === 'combo') {
+          g.puzzleProg = Math.max(g.puzzleProg, g.combo);
+        }
+
+        if (g.puzzleProg >= o.target) {
+          g.score += o.bonus;
+          sound.playAchievement();
+          showToast(`Objective Complete! +${o.bonus} pts`);
+          g.puzzleIdx = (g.puzzleIdx + 1) % PUZZLE_OBJECTIVES.length;
+          g.puzzleObj = PUZZLE_OBJECTIVES[g.puzzleIdx];
+          g.puzzleProg = 0;
+        }
+      }
+
+      // Fever charge + Void Transmutation
+      if (!isFever) {
+        const gain =
+          (hitPrism.kind === 'echo' ? 24 : hitPrism.kind === 'gold' ? 18 : 10) +
+          timing.feverBonus +
+          evoDef.feverBonus;
+        g.feverCharge = Math.min(100, g.feverCharge + gain);
+        if (g.feverCharge >= 100) {
+          g.feverCharge = 0;
+          g.feverTimeLeft = FEVER_DURATION_MS;
+          g.feverCount += 1;
+          // Transmute all active Void Shards into safe Gold prisms!
+          g.prisms.forEach((p) => {
+            if (p.kind === 'void') {
+              p.kind = 'gold';
+              spawnEffect(p.cell, 'SAFE!', 'gold', true);
+            }
+          });
+          sound.playFever();
+          showToast('PRISM FEVER · 2× SCORE & SAFE VOIDS!');
+        }
+      }
+    },
+    [showToast, spawnBossEncounter, spawnEffect]
+  );
 
   const handleCellAction = useCallback(
     (cellIndex) => {
@@ -422,14 +781,22 @@ export default function App() {
 
       const idx = g.prisms.findIndex((p) => p.cell === cellIndex);
       if (idx === -1) {
-        if (g.combo > 0) {
-          g.combo = 0;
-          setCombo(0);
-        }
+        if (g.combo > 0) g.combo = 0;
+        g.beatStreak = 0;
         g.misses += 1;
-        setMisses(g.misses);
-        spawnEffect(cellIndex, '×', 'bad', false);
+
+        // Near-miss check if an active prism is adjacent
+        const r = Math.floor(cellIndex / 4);
+        const c = cellIndex % 4;
+        const near = g.prisms.some((p) => {
+          const pr = Math.floor(p.cell / 4);
+          const pc = p.cell % 4;
+          return Math.abs(pr - r) + Math.abs(pc - c) === 1;
+        });
+
+        spawnEffect(cellIndex, near ? 'NEAR MISS' : '×', 'bad', false);
         sound.playMiss();
+        syncHudFromRef(Date.now());
         return;
       }
 
@@ -437,11 +804,12 @@ export default function App() {
 
       if (hitPrism.kind === 'void') {
         g.combo = 0;
+        g.beatStreak = 0;
         g.misses += 1;
         spawnEffect(cellIndex, 'VOID!', 'bad', true);
         sound.playVoid();
 
-        if (g.mode === 'survival') {
+        if (g.mode === 'survival' || g.mode === 'one_life') {
           g.lives = Math.max(0, g.lives - 1);
           if (g.lives <= 0) {
             syncHudFromRef(Date.now());
@@ -460,52 +828,25 @@ export default function App() {
         return;
       }
 
-      g.hits += 1;
-      g.combo += 1;
-      if (g.combo > g.maxCombo) g.maxCombo = g.combo;
-
-      const isFever = g.feverTimeLeft > 0;
-      const mult = g.combo >= 20 ? 5 : g.combo >= 12 ? 3 : g.combo >= 5 ? 2 : 1;
-      const basePoints =
-        hitPrism.kind === 'gold' ? 35 : hitPrism.kind === 'echo' ? 20 : 10;
-      const totalPoints = basePoints * mult * (isFever ? 2 : 1);
-      g.score += totalPoints;
-
-      if (hitPrism.kind === 'gold' && (g.mode === 'blitz' || g.mode === 'daily')) {
-        g.timeLeftMs += 2000;
-        spawnEffect(cellIndex, `+${totalPoints} +2s`, 'gold', true);
-      } else if (hitPrism.kind === 'echo') {
-        spawnEffect(cellIndex, `+${totalPoints}`, 'echo', true);
-      } else {
-        spawnEffect(cellIndex, `+${totalPoints}`, isFever ? 'gold' : 'hit', true);
-      }
-
-      sound.playHit(g.combo, hitPrism.kind, isFever);
-
-      if (!isFever) {
-        const gain = hitPrism.kind === 'echo' ? 26 : hitPrism.kind === 'gold' ? 18 : 10;
-        g.feverCharge = Math.min(100, g.feverCharge + gain);
-        if (g.feverCharge >= 100) {
-          g.feverCharge = 0;
-          g.feverTimeLeft = FEVER_DURATION_MS;
-          g.feverCount += 1;
-          sound.playFever();
-          showToast('PRISM FEVER · 2x POINTS!');
-        }
-      }
-
+      scoreSinglePrism(hitPrism, Date.now(), 0);
       syncHudFromRef(Date.now());
     },
-    [finalizeRun, showToast, spawnEffect, syncHudFromRef]
+    [finalizeRun, scoreSinglePrism, spawnEffect, syncHudFromRef]
   );
 
+  // Keyboard controls (preserved: 1-4, Q-R, A-F, Z-V, Enter, Space/P, plus R instant restart when not playing)
   useEffect(() => {
     const onKeyDown = (e) => {
-      if (profileOpen) return;
+      if (profileOpen || tutorialOpen) return;
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) {
         return;
       }
       if (e.key === 'Enter' && (phase === 'idle' || phase === 'gameover')) {
+        e.preventDefault();
+        startGame(mode);
+        return;
+      }
+      if (e.key.toLowerCase() === 'r' && (phase === 'paused' || phase === 'gameover')) {
         e.preventDefault();
         startGame(mode);
         return;
@@ -530,7 +871,7 @@ export default function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handleCellAction, mode, phase, profileOpen, startGame, togglePause]);
+  }, [handleCellAction, mode, phase, profileOpen, startGame, togglePause, tutorialOpen]);
 
   const handleSaveProfile = async ({ handle, avatar, accent }) => {
     const res = await api.upsertPlayer({ handle, avatar, accent });
@@ -538,6 +879,8 @@ export default function App() {
     setStats(res.stats);
     localStorage.setItem(PLAYER_STORAGE_KEY, res.player.handle);
     sound.setEnabled(res.player.preferences.soundEnabled);
+    sound.setMusicVolume(res.player.preferences.musicVolume ?? 0.65);
+    sound.setSfxVolume(res.player.preferences.sfxVolume ?? 0.85);
     const [dailyRes, healthRes] = await Promise.all([
       api.getDaily(res.player.id),
       api.health(),
@@ -551,9 +894,9 @@ export default function App() {
 
   const handleUpdatePrefs = async (partial) => {
     if (!player) return;
-    if (typeof partial.soundEnabled === 'boolean') {
-      sound.setEnabled(partial.soundEnabled);
-    }
+    if (typeof partial.soundEnabled === 'boolean') sound.setEnabled(partial.soundEnabled);
+    if (typeof partial.musicVolume === 'number') sound.setMusicVolume(partial.musicVolume);
+    if (typeof partial.sfxVolume === 'number') sound.setSfxVolume(partial.sfxVolume);
     try {
       const res = await api.updatePreferences(player.id, partial);
       setPlayer(res.player);
@@ -564,6 +907,8 @@ export default function App() {
 
   const prefs = player?.preferences || {
     soundEnabled: true,
+    musicVolume: 0.65,
+    sfxVolume: 0.85,
     keyHints: true,
     motionEnabled: true,
     theme: 'aurora',
@@ -606,6 +951,15 @@ export default function App() {
           </div>
 
           <div className="topbar-actions">
+            <GlassButton
+              variant="icon"
+              aria-label="Open interactive tutorial"
+              title="How to Play"
+              onClick={() => setTutorialOpen(true)}
+            >
+              <HelpCircle size={17} />
+            </GlassButton>
+
             <GlassButton
               variant="icon"
               aria-label={prefs.soundEnabled ? 'Mute sound' : 'Unmute sound'}
@@ -654,18 +1008,40 @@ export default function App() {
                 items={MODE_OPTIONS}
                 value={mode}
                 onChange={(nextMode) => {
+                  sound.stopAllLoops();
                   setMode(nextMode);
-                  setLbMode(nextMode);
+                  if (nextMode !== 'practice') setLbMode(nextMode);
                 }}
                 ariaLabel="Game mode"
                 disabled={phase === 'playing'}
+                className="mode-scroll"
               />
 
               <div className="arena-controls">
-                <div className="best-chip" title="Your personal best in this mode">
-                  <Trophy size={13} aria-hidden="true" />
-                  <span>Best {currentBest.toLocaleString()}</span>
-                </div>
+                {mode === 'blitz' && phase !== 'playing' && (
+                  <SegmentedControl
+                    items={BLITZ_DURATIONS}
+                    value={blitzDuration}
+                    onChange={setBlitzDuration}
+                    ariaLabel="Blitz duration"
+                  />
+                )}
+
+                {mode === 'rhythm' && phase !== 'playing' && (
+                  <SegmentedControl
+                    items={RHYTHM_DIFFICULTIES}
+                    value={rhythmDiff}
+                    onChange={setRhythmDiff}
+                    ariaLabel="Rhythm BPM"
+                  />
+                )}
+
+                {mode !== 'practice' && (
+                  <div className="best-chip" title="Your personal best in this mode">
+                    <Trophy size={13} aria-hidden="true" />
+                    <span>Best {currentBest.toLocaleString()}</span>
+                  </div>
+                )}
 
                 {(phase === 'playing' || phase === 'paused') && (
                   <GlassButton
@@ -683,7 +1059,7 @@ export default function App() {
                     variant="icon"
                     onClick={() => startGame(mode)}
                     aria-label="Restart round"
-                    title="Restart"
+                    title="Instant Restart (R)"
                   >
                     <RotateCcw size={16} />
                   </GlassButton>
@@ -704,6 +1080,13 @@ export default function App() {
               feverTimeLeft={feverTimeLeft}
               feverCharge={feverCharge}
               feverDurationMs={FEVER_DURATION_MS}
+              boss={bossState}
+              activeEvent={activeEventState}
+              puzzleObj={puzzleObjState}
+              puzzleProgress={puzzleProgress}
+              rhythmBpm={RHYTHM_DIFFICULTIES.find((d) => d.id === rhythmDiff)?.bpm || 120}
+              beatStreak={beatStreak}
+              clutchActive={mode === 'survival' && lives === 1 && phase === 'playing'}
             />
 
             <PrismGrid
@@ -726,12 +1109,14 @@ export default function App() {
               submitting={submitting}
               particleRef={particleRef}
               reducedMotion={!prefs.motionEnabled}
+              activeEventId={activeEventState?.id}
+              weakPointCell={bossState?.weakPointCell ?? null}
             />
 
             <div className="arena-footer">
               <span className="tip-text">
                 <Sparkles size={14} className="accent-icon" aria-hidden="true" />
-                Click, tap, or use keys <strong>1–4 / Q–R / A–F / Z–V</strong>
+                Keys: <strong>1–4 / Q–R / A–F / Z–V</strong> · <strong>R</strong> restart
               </span>
               <span className="tip-text">
                 {dailyMeta?.playersCount ?? 0} daily players · Seed #{dailyMeta?.seed ?? '—'}
@@ -760,6 +1145,8 @@ export default function App() {
         onUpdatePrefs={handleUpdatePrefs}
         health={health}
       />
+
+      {tutorialOpen && <TutorialOverlay onDone={closeTutorial} />}
 
       {toast && (
         <div className="status-banner" role="status" aria-live="polite">

@@ -1,5 +1,5 @@
 import React from 'react';
-import { Heart, Sparkles } from 'lucide-react';
+import { Heart, Sparkles, Skull, Zap, Music, Puzzle } from 'lucide-react';
 
 export function GameHud({
   score,
@@ -14,7 +14,17 @@ export function GameHud({
   feverTimeLeft,
   feverCharge,
   feverDurationMs,
+  boss,
+  activeEvent,
+  puzzleObj,
+  puzzleProgress,
+  rhythmBpm,
+  beatStreak,
+  clutchActive,
 }) {
+  const showLives = mode === 'survival' || mode === 'one_life';
+  const maxLives = mode === 'one_life' ? 1 : 3;
+
   return (
     <>
       <div className="hud-strip">
@@ -32,18 +42,23 @@ export function GameHud({
         </div>
 
         <div className="hud-box">
-          <span className="hud-label">{mode === 'survival' ? 'Lives' : 'Timer'}</span>
+          <span className="hud-label">
+            {showLives ? 'Lives' : mode === 'practice' ? 'Pace' : 'Timer'}
+          </span>
           <div className="hud-value">
-            {mode === 'survival' ? (
+            {showLives ? (
               <span className="lives-row" aria-label={`${lives} lives left`}>
-                {[0, 1, 2].map((i) => (
+                {Array.from({ length: maxLives }).map((_, i) => (
                   <Heart
                     key={i}
                     size={20}
                     className={i < lives ? 'heart-on' : 'heart-off'}
                   />
                 ))}
+                {clutchActive && <span className="clutch-tag">CLUTCH</span>}
               </span>
+            ) : mode === 'practice' ? (
+              <span style={{ fontSize: '1rem' }}>Adaptive</span>
             ) : (
               `${(timeLeftMs / 1000).toFixed(1)}s`
             )}
@@ -60,12 +75,65 @@ export function GameHud({
         </div>
       </div>
 
+      {/* Mode-specific & Dynamic Status Strip */}
+      {(boss || activeEvent || (mode === 'puzzle' && puzzleObj) || mode === 'rhythm') && (
+        <div className="live-banners">
+          {boss && (
+            <div className="boss-bar-card">
+              <div className="boss-meta">
+                <span className="boss-title">
+                  <Skull size={14} aria-hidden="true" />
+                  {boss.name} (Phase {boss.phase})
+                </span>
+                <span>
+                  {boss.hp}/{boss.maxHp} HP
+                </span>
+              </div>
+              <div className="boss-track">
+                <div
+                  className="boss-fill"
+                  style={{ width: `${Math.max(0, (boss.hp / boss.maxHp) * 100)}%` }}
+                />
+              </div>
+            </div>
+          )}
+
+          {activeEvent && (
+            <div className="event-pill">
+              <Zap size={13} aria-hidden="true" />
+              <span>
+                <strong>{activeEvent.label}:</strong> {activeEvent.desc} (
+                {(activeEvent.remainingMs / 1000).toFixed(1)}s)
+              </span>
+            </div>
+          )}
+
+          {mode === 'puzzle' && puzzleObj && (
+            <div className="objective-pill">
+              <Puzzle size={13} aria-hidden="true" />
+              <span>
+                Objective: <strong>{puzzleObj.label}</strong> ({Math.min(puzzleProgress, puzzleObj.target)}/{puzzleObj.target})
+              </span>
+            </div>
+          )}
+
+          {mode === 'rhythm' && (
+            <div className="objective-pill rhythm">
+              <Music size={13} aria-hidden="true" />
+              <span>
+                <strong>{rhythmBpm} BPM</strong> · Beat Streak: <strong>{beatStreak}</strong>
+              </span>
+            </div>
+          )}
+        </div>
+      )}
+
       <div className="fever-bar-wrap">
         <div className="fever-meta">
           {feverActive ? (
             <span className="fever-badge">
               <Sparkles size={13} aria-hidden="true" />
-              PRISM FEVER · 2× SCORE ({(feverTimeLeft / 1000).toFixed(1)}s)
+              PRISM FEVER · 2× SCORE & SAFE VOIDS ({(feverTimeLeft / 1000).toFixed(1)}s)
             </span>
           ) : (
             <span>Fever Gauge</span>

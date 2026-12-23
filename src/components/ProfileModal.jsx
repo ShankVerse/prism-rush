@@ -80,6 +80,8 @@ export function ProfileModal({
 
   const prefs = player?.preferences || {
     soundEnabled: true,
+    musicVolume: 0.65,
+    sfxVolume: 0.85,
     keyHints: true,
     motionEnabled: true,
     theme: 'aurora',
@@ -213,6 +215,36 @@ export function ProfileModal({
                   {prefs.soundEnabled ? 'ON' : 'OFF'}
                 </span>
               </button>
+
+              <div className="volume-sliders">
+                <label className="slider-row">
+                  <span>Music & Ambient Pad</span>
+                  <input
+                    type="range"
+                    min="0"
+                    max="100"
+                    value={Math.round((prefs.musicVolume ?? 0.65) * 100)}
+                    onChange={(e) =>
+                      onUpdatePrefs({ musicVolume: Number(e.target.value) / 100 })
+                    }
+                  />
+                  <strong>{Math.round((prefs.musicVolume ?? 0.65) * 100)}%</strong>
+                </label>
+
+                <label className="slider-row">
+                  <span>Sound Effects (SFX)</span>
+                  <input
+                    type="range"
+                    min="0"
+                    max="100"
+                    value={Math.round((prefs.sfxVolume ?? 0.85) * 100)}
+                    onChange={(e) =>
+                      onUpdatePrefs({ sfxVolume: Number(e.target.value) / 100 })
+                    }
+                  />
+                  <strong>{Math.round((prefs.sfxVolume ?? 0.85) * 100)}%</strong>
+                </label>
+              </div>
 
               <button
                 type="button"

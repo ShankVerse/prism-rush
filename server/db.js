@@ -28,6 +28,8 @@ db.exec(`
     avatar TEXT NOT NULL DEFAULT '💎',
     accent TEXT NOT NULL DEFAULT '#38bdf8',
     sound_enabled INTEGER NOT NULL DEFAULT 1,
+    music_volume REAL NOT NULL DEFAULT 0.65,
+    sfx_volume REAL NOT NULL DEFAULT 0.85,
     key_hints INTEGER NOT NULL DEFAULT 1,
     motion_enabled INTEGER NOT NULL DEFAULT 1,
     theme TEXT NOT NULL DEFAULT 'aurora',
@@ -38,7 +40,7 @@ db.exec(`
   CREATE TABLE IF NOT EXISTS scores (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     player_id TEXT NOT NULL,
-    mode TEXT NOT NULL CHECK (mode IN ('blitz', 'survival', 'daily')),
+    mode TEXT NOT NULL CHECK (mode IN ('blitz', 'survival', 'daily', 'one_life', 'puzzle', 'rhythm')),
     score INTEGER NOT NULL CHECK (score >= 0),
     max_combo INTEGER NOT NULL DEFAULT 0,
     prisms_hit INTEGER NOT NULL DEFAULT 0,
@@ -63,6 +65,49 @@ db.exec(`
     FOREIGN KEY (player_id) REFERENCES players(id) ON DELETE CASCADE
   );
 `);
+
+// Safe migrations for existing local databases
+const playerCols = db.prepare('PRAGMA table_info(players)').all().map((c) => c.name);
+if (!playerCols.includes('music_volume')) {
+  db.exec('ALTER TABLE players ADD COLUMN music_volume REAL NOT NULL DEFAULT 0.65;');
+}
+if (!playerCols.includes('sfx_volume')) {
+  db.exec('ALTER TABLE players ADD COLUMN sfx_volume REAL NOT NULL DEFAULT 0.85;');
+}
+
+const scoresSchema = db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='scores'").get();
+if (scoresSchema?.sql && !scoresSchema.sql.includes('one_life')) {
+  db.exec('BEGIN;');
+  try {
+    db.exec(`
+      CREATE TABLE scores_new (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        player_id TEXT NOT NULL,
+        mode TEXT NOT NULL CHECK (mode IN ('blitz', 'survival', 'daily', 'one_life', 'puzzle', 'rhythm')),
+        score INTEGER NOT NULL CHECK (score >= 0),
+        max_combo INTEGER NOT NULL DEFAULT 0,
+        prisms_hit INTEGER NOT NULL DEFAULT 0,
+        misses INTEGER NOT NULL DEFAULT 0,
+        accuracy REAL NOT NULL DEFAULT 100,
+        fever_count INTEGER NOT NULL DEFAULT 0,
+        duration_ms INTEGER NOT NULL DEFAULT 0,
+        challenge_date TEXT,
+        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        FOREIGN KEY (player_id) REFERENCES players(id) ON DELETE CASCADE
+      );
+      INSERT INTO scores_new SELECT * FROM scores;
+      DROP TABLE scores;
+      ALTER TABLE scores_new RENAME TO scores;
+      CREATE INDEX IF NOT EXISTS idx_scores_mode_score ON scores(mode, score DESC, created_at ASC);
+      CREATE INDEX IF NOT EXISTS idx_scores_daily ON scores(mode, challenge_date, score DESC);
+      CREATE INDEX IF NOT EXISTS idx_scores_player ON scores(player_id, created_at DESC);
+    `);
+    db.exec('COMMIT;');
+  } catch (err) {
+    db.exec('ROLLBACK;');
+    throw err;
+  }
+}
 
 export const ACHIEVEMENT_DEFS = [
   { code: 'first_spark', title: 'First Spark', desc: 'Complete your first run', icon: 'sparkles' },
@@ -191,6 +236,8 @@ export function formatPlayer(row) {
     accent: row.accent,
     preferences: {
       soundEnabled: Boolean(row.sound_enabled),
+      musicVolume: typeof row.music_volume === 'number' ? row.music_volume : 0.65,
+      sfxVolume: typeof row.sfx_volume === 'number' ? row.sfx_volume : 0.85,
       keyHints: Boolean(row.key_hints),
       motionEnabled: Boolean(row.motion_enabled),
       theme: row.theme || 'aurora',
@@ -207,14 +254,16 @@ export function updatePlayerPreferences(playerId, prefs = {}) {
   const allowedThemes = new Set(['aurora', 'sunset', 'obsidian']);
   const theme = allowedThemes.has(prefs.theme) ? prefs.theme : existing.theme;
   const soundEnabled = typeof prefs.soundEnabled === 'boolean' ? (prefs.soundEnabled ? 1 : 0) : existing.sound_enabled;
+  const musicVolume = typeof prefs.musicVolume === 'number' ? Math.min(1, Math.max(0, prefs.musicVolume)) : (existing.music_volume ?? 0.65);
+  const sfxVolume = typeof prefs.sfxVolume === 'number' ? Math.min(1, Math.max(0, prefs.sfxVolume)) : (existing.sfx_volume ?? 0.85);
   const keyHints = typeof prefs.keyHints === 'boolean' ? (prefs.keyHints ? 1 : 0) : existing.key_hints;
   const motionEnabled = typeof prefs.motionEnabled === 'boolean' ? (prefs.motionEnabled ? 1 : 0) : existing.motion_enabled;
 
   db.prepare(`
     UPDATE players
-    SET sound_enabled = ?, key_hints = ?, motion_enabled = ?, theme = ?, last_seen_at = datetime('now')
+    SET sound_enabled = ?, music_volume = ?, sfx_volume = ?, key_hints = ?, motion_enabled = ?, theme = ?, last_seen_at = datetime('now')
     WHERE id = ?
-  `).run(soundEnabled, keyHints, motionEnabled, theme, playerId);
+  `).run(soundEnabled, musicVolume, sfxVolume, keyHints, motionEnabled, theme, playerId);
 
   return formatPlayer(db.prepare('SELECT * FROM players WHERE id = ?').get(playerId));
 }
@@ -241,8 +290,8 @@ export function getPlayerStats(playerId) {
     GROUP BY mode
   `).all(playerId);
 
-  const modeBests = { blitz: 0, survival: 0, daily: 0 };
-  const modePlays = { blitz: 0, survival: 0, daily: 0 };
+  const modeBests = { blitz: 0, survival: 0, daily: 0, one_life: 0, puzzle: 0, rhythm: 0 };
+  const modePlays = { blitz: 0, survival: 0, daily: 0, one_life: 0, puzzle: 0, rhythm: 0 };
   for (const r of modeBestRows) {
     modeBests[r.mode] = r.best_score;
     modePlays[r.mode] = r.plays;
@@ -303,7 +352,7 @@ export function getPlayerStats(playerId) {
 }
 
 export function getLeaderboard(mode = 'blitz', limit = 15) {
-  const safeMode = ['blitz', 'survival', 'daily'].includes(mode) ? mode : 'blitz';
+  const safeMode = ['blitz', 'survival', 'daily', 'one_life', 'puzzle', 'rhythm'].includes(mode) ? mode : 'blitz';
   const safeLimit = Math.min(Math.max(parseInt(limit, 10) || 15, 1), 50);
   const today = getTodayUTC();
 
@@ -396,7 +445,7 @@ export function recordScore(payload) {
     throw new Error('Player profile not found.');
   }
 
-  const safeMode = ['blitz', 'survival', 'daily'].includes(mode) ? mode : null;
+  const safeMode = ['blitz', 'survival', 'daily', 'one_life', 'puzzle', 'rhythm'].includes(mode) ? mode : null;
   if (!safeMode) {
     throw new Error('Invalid game mode.');
   }
@@ -409,12 +458,12 @@ export function recordScore(payload) {
   const sFever = Math.min(50, Math.max(0, Math.floor(Number(feverCount) || 0)));
   const sDuration = Math.min(600000, Math.max(0, Math.floor(Number(durationMs) || 0)));
 
-  if (!Number.isFinite(sScore) || sScore < 0 || sScore > 50000) {
+  if (!Number.isFinite(sScore) || sScore < 0 || sScore > 250000) {
     throw new Error('Score value out of valid bounds.');
   }
 
-  // Anti-cheat sanity bound relative to hits & fever
-  const maxTheoretical = Math.max(100, sHits * 420);
+  // Anti-cheat sanity bound relative to hits, evolutions, fusions & bosses
+  const maxTheoretical = Math.max(500, sHits * 1800 + 2500);
   if (sScore > maxTheoretical) {
     throw new Error('Score failed integrity verification.');
   }

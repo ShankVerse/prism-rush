@@ -3,6 +3,7 @@ import { Award, Play, RotateCcw, Trophy } from 'lucide-react';
 import { PrismGlyph } from './PrismIcon.jsx';
 import { ParticleCanvas } from './ParticleCanvas.jsx';
 import { GlassButton } from './ui/GlassButton.jsx';
+import { EVOLUTION_TIERS } from '../game/constants.js';
 
 export function PrismGrid({
   phase,
@@ -24,23 +25,36 @@ export function PrismGrid({
   submitting,
   particleRef,
   reducedMotion,
+  activeEventId,
+  weakPointCell,
 }) {
+  const isRotated = activeEventId === 'grid_rotation';
+  const isDistorted = activeEventId === 'color_distortion';
+
   return (
-    <div className="board-shell">
-      <div className="prism-grid" role="group" aria-label="Prism game board">
+    <div
+      className={`board-shell ${isDistorted ? 'event-distort' : ''}`}
+    >
+      <div
+        className={`prism-grid ${isRotated ? 'event-rotated' : ''}`}
+        role="group"
+        aria-label="Prism game board"
+      >
         {Array.from({ length: 16 }).map((_, cellIdx) => {
           const p = prismByCell.get(cellIdx);
           const lifeRatio = p ? Math.max(0, 1 - (nowTs - p.spawnAt) / p.ttl) : 0;
           const cellEffects = effects.filter((fx) => fx.cell === cellIdx);
+          const evo = p ? EVOLUTION_TIERS[p.tier || 0] : null;
+          const isWeakPoint = weakPointCell === cellIdx;
 
           return (
             <button
               key={cellIdx}
               type="button"
-              className="prism-cell"
+              className={`prism-cell ${isWeakPoint ? 'weak-point-cell' : ''}`}
               aria-label={
                 p
-                  ? `${p.kind} prism at slot ${keyMap[cellIdx]}`
+                  ? `${evo?.label || ''} ${p.kind} prism at slot ${keyMap[cellIdx]}`.trim()
                   : `Empty slot ${keyMap[cellIdx]}`
               }
               disabled={phase !== 'playing'}
@@ -56,16 +70,19 @@ export function PrismGrid({
               )}
 
               {p && (
-                <div className={`prism-orb ${p.kind}`}>
+                <div className={`prism-orb ${p.kind} tier-${p.tier || 0}`}>
                   <span
                     className="prism-ring"
                     style={{
-                      transform: `scale(${0.7 + lifeRatio * 0.36})`,
-                      opacity: 0.28 + lifeRatio * 0.65,
+                      transform: `scale(${0.66 + lifeRatio * 0.4})`,
+                      opacity: 0.28 + lifeRatio * 0.68,
                     }}
                   />
                   <PrismGlyph kind={p.kind} />
+                  {evo?.short && <span className="evo-badge">{evo.short}</span>}
                   {p.kind === 'gold' && <span className="prism-badge">+2s</span>}
+                  {p.kind === 'chrono' && <span className="prism-badge">+2.5s</span>}
+                  {p.kind === 'nova' && <span className="prism-badge">NOVA</span>}
                   {p.kind === 'void' && <span className="prism-badge">!</span>}
                 </div>
               )}
@@ -95,6 +112,12 @@ export function PrismGrid({
               <span className="legend-dot echo" /> Echo +20 / Fever
             </span>
             <span className="legend-chip">
+              <span className="legend-dot nova" /> Nova Chain
+            </span>
+            <span className="legend-chip">
+              <span className="legend-dot chrono" /> Chrono +2.5s
+            </span>
+            <span className="legend-chip">
               <span className="legend-dot gold" /> Gold +35 / +2s
             </span>
             <span className="legend-chip">
@@ -112,7 +135,7 @@ export function PrismGrid({
         <div className="board-overlay">
           <h2 className="overlay-title">Paused</h2>
           <p className="overlay-desc">
-            Take a breather. Press P or Space anytime to jump right back in.
+            Press P or Space to resume, or R for instant restart.
           </p>
           <div className="btn-row">
             <GlassButton variant="primary" onClick={onTogglePause}>
@@ -137,7 +160,9 @@ export function PrismGrid({
           )}
           <h2 className="overlay-title">{score.toLocaleString()} pts</h2>
           <p className="overlay-desc">
-            {submitting
+            {mode === 'practice'
+              ? 'Adaptive Practice complete (unranked).'
+              : submitting
               ? 'Saving score to SQLite database...'
               : lastResult?.rank
               ? `Ranked #${lastResult.rank} on the ${mode.toUpperCase()} leaderboard!`

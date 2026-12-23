@@ -1,5 +1,5 @@
 import React from 'react';
-import { Diamond, Sparkles, Star, AlertTriangle } from 'lucide-react';
+import { Diamond, Sparkles, Star, AlertTriangle, Sun, Clock } from 'lucide-react';
 
 export function PrismGlyph({ kind }) {
   if (kind === 'gold') {
@@ -7,6 +7,12 @@ export function PrismGlyph({ kind }) {
   }
   if (kind === 'echo') {
     return <Sparkles size={27} strokeWidth={2.2} aria-hidden="true" />;
+  }
+  if (kind === 'nova') {
+    return <Sun size={27} strokeWidth={2.2} aria-hidden="true" />;
+  }
+  if (kind === 'chrono') {
+    return <Clock size={26} strokeWidth={2.2} aria-hidden="true" />;
   }
   if (kind === 'void') {
     return <AlertTriangle size={27} strokeWidth={2.3} aria-hidden="true" />;

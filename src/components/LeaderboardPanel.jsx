@@ -1,5 +1,5 @@
 import React from 'react';
-import { Trophy, Flame, Shield, Calendar, Activity, Crown } from 'lucide-react';
+import { Trophy, Flame, Shield, Calendar, Activity, Crown, Skull, Puzzle, Music } from 'lucide-react';
 import { GlassPanel } from './ui/GlassPanel.jsx';
 import { SegmentedControl } from './ui/SegmentedControl.jsx';
 
@@ -7,6 +7,9 @@ const MODES = [
   { id: 'blitz', label: 'Blitz', icon: Flame },
   { id: 'survival', label: 'Survival', icon: Shield },
   { id: 'daily', label: 'Daily', icon: Calendar },
+  { id: 'one_life', label: '1-Life', icon: Skull },
+  { id: 'puzzle', label: 'Puzzle', icon: Puzzle },
+  { id: 'rhythm', label: 'Rhythm', icon: Music },
 ];
 
 export function LeaderboardPanel({

@@ -2170,3 +2170,46 @@ body {
   text-shadow: 0 0 38px rgba(56, 189, 248, 0.75);
   animation: prismPop 0.35s var(--spring-ease);
 }
+
+
+/* ---- Phase 1 (60 FPS Perf): Compositor-only ring, bars, backdrop isolation ---- */
+.aurora-stage {
+  contain: strict;
+  will-change: transform;
+  pointer-events: none;
+}
+
+.prism-grid,
+.prism-cell {
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.prism-ring--animated {
+  animation-name: ringShrink;
+  animation-timing-function: linear;
+  animation-fill-mode: forwards;
+  transform-origin: center;
+  will-change: transform, opacity;
+}
+
+@keyframes ringShrink {
+  from {
+    transform: scale(1.06);
+    opacity: 0.92;
+  }
+  to {
+    transform: scale(0.66);
+    opacity: 0.25;
+  }
+}
+
+.fever-fill,
+.ghost-fill,
+.boss-fill {
+  width: 100%;
+  transform-origin: left center;
+  transition: transform 0.12s linear;
+  will-change: transform;
+}

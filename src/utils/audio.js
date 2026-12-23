@@ -82,6 +82,14 @@ class GlassAudioEngine {
     gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
     osc.connect(gain);
     gain.connect(dest);
+    osc.onended = () => {
+      try {
+        osc.disconnect();
+        gain.disconnect();
+      } catch {
+        // ignore
+      }
+    };
     osc.start(now);
     osc.stop(now + duration + 0.025);
   }
@@ -101,6 +109,14 @@ class GlassAudioEngine {
     gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.048);
     osc.connect(gain);
     gain.connect(this.sfxGain);
+    osc.onended = () => {
+      try {
+        osc.disconnect();
+        gain.disconnect();
+      } catch {
+        // ignore
+      }
+    };
     osc.start(now);
     osc.stop(now + 0.055);
   }
@@ -184,6 +200,14 @@ class GlassAudioEngine {
     gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.24);
     osc.connect(gain);
     gain.connect(this.sfxGain);
+    osc.onended = () => {
+      try {
+        osc.disconnect();
+        gain.disconnect();
+      } catch {
+        // ignore
+      }
+    };
     osc.start(now);
     osc.stop(now + 0.26);
   }

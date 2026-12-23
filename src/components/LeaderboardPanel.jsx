@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { memo } from 'react';
 import { Trophy, Flame, Shield, Calendar, Activity, Crown, Skull, Puzzle, Music } from 'lucide-react';
 import { GlassPanel } from './ui/GlassPanel.jsx';
 import { SegmentedControl } from './ui/SegmentedControl.jsx';
@@ -17,7 +17,7 @@ const TIMEFRAMES = [
   { id: 'weekly', label: 'Weekly' },
 ];
 
-export function LeaderboardPanel({
+export const LeaderboardPanel = memo(function LeaderboardPanel({
   activeMode,
   onSelectMode,
   timeframe,
@@ -171,4 +171,4 @@ export function LeaderboardPanel({
       </GlassPanel>
     </aside>
   );
-}
+});

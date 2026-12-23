@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Trophy,
   Play,
@@ -166,52 +166,65 @@ export default function App() {
     const g = gameRef.current;
     if (g.phase !== 'playing' && g.phase !== 'paused') return;
     const now = Date.now();
-    if (!force && now - lastSaveRef.current < 480) return;
+    if (!force && now - lastSaveRef.current < 2500) return;
     lastSaveRef.current = now;
 
-    const normalizedPrisms = g.prisms.map((p) => ({
-      id: p.id,
-      cell: p.cell,
-      kind: p.kind,
-      tier: p.tier || 0,
-      remainingMs: Math.max(120, Math.round(p.ttl - (now - p.spawnAt))),
-      ttl: p.ttl,
-    }));
+    const persist = () => {
+      const gg = gameRef.current;
+      if (gg.phase !== 'playing' && gg.phase !== 'paused') return;
+      const t = Date.now();
+      const normalizedPrisms = gg.prisms.map((p) => ({
+        id: p.id,
+        cell: p.cell,
+        kind: p.kind,
+        tier: p.tier || 0,
+        remainingMs: Math.max(120, Math.round(p.ttl - (t - p.spawnAt))),
+        ttl: p.ttl,
+      }));
 
-    const snapshot = {
-      playerId: player?.id || null,
-      mode: g.mode,
-      subMode: g.mode === 'blitz' ? blitzDuration : g.mode === 'rhythm' ? rhythmDiff : null,
-      score: g.score,
-      combo: g.combo,
-      maxCombo: g.maxCombo,
-      lives: g.lives,
-      timeLeftMs: Math.max(0, Math.round(g.timeLeftMs)),
-      elapsedMs: Math.round(g.elapsedMs),
-      feverMeter: g.feverCharge,
-      feverActiveMs: Math.max(0, Math.round(g.feverTimeLeft)),
-      feverCount: g.feverCount,
-      activePrisms: normalizedPrisms,
-      bossState: g.boss ? { ...g.boss } : null,
-      activeEvent: g.activeEvent ? { ...g.activeEvent } : null,
-      puzzleIdx: g.puzzleIdx,
-      puzzleProg: g.puzzleProg,
-      rngSeed: g.activeSeed,
-      rngStepCount: typeof g.rng?.getStepCount === 'function' ? g.rng.getStepCount() : 0,
-      perfectCount: g.perfectHits,
-      totalHits: g.hits,
-      misses: g.misses,
-      paceCheckpoints: g.ghostTimeline.slice(-40),
-      encountered: Array.from(g.encountered),
-      highlights: g.highlights.slice(0, 6),
-      isPortalRun: g.isPortalRun,
-      savedAt: now,
+      const snapshot = {
+        playerId: player?.id || null,
+        mode: gg.mode,
+        subMode: gg.mode === 'blitz' ? blitzDuration : gg.mode === 'rhythm' ? rhythmDiff : null,
+        score: gg.score,
+        combo: gg.combo,
+        maxCombo: gg.maxCombo,
+        lives: gg.lives,
+        timeLeftMs: Math.max(0, Math.round(gg.timeLeftMs)),
+        elapsedMs: Math.round(gg.elapsedMs),
+        feverMeter: gg.feverCharge,
+        feverActiveMs: Math.max(0, Math.round(gg.feverTimeLeft)),
+        feverCount: gg.feverCount,
+        activePrisms: normalizedPrisms,
+        bossState: gg.boss ? { ...gg.boss } : null,
+        activeEvent: gg.activeEvent ? { ...gg.activeEvent } : null,
+        puzzleIdx: gg.puzzleIdx,
+        puzzleProg: gg.puzzleProg,
+        rngSeed: gg.activeSeed,
+        rngStepCount: typeof gg.rng?.getStepCount === 'function' ? gg.rng.getStepCount() : 0,
+        perfectCount: gg.perfectHits,
+        totalHits: gg.hits,
+        misses: gg.misses,
+        paceCheckpoints: gg.ghostTimeline.slice(-40),
+        encountered: Array.from(gg.encountered),
+        highlights: gg.highlights.slice(0, 6),
+        isPortalRun: gg.isPortalRun,
+        savedAt: t,
+      };
+
+      try {
+        localStorage.setItem(ACTIVE_RUN_KEY, JSON.stringify(snapshot));
+      } catch {
+        // ignore quota errors
+      }
     };
 
-    try {
-      localStorage.setItem(ACTIVE_RUN_KEY, JSON.stringify(snapshot));
-    } catch {
-      // ignore quota errors
+    if (force) {
+      persist();
+    } else if (typeof window !== 'undefined' && typeof window.requestIdleCallback === 'function') {
+      window.requestIdleCallback(persist, { timeout: 600 });
+    } else {
+      setTimeout(persist, 0);
     }
   }, [blitzDuration, player?.id, rhythmDiff]);
 
@@ -622,6 +635,7 @@ export default function App() {
 
   useEffect(() => {
     let rafId = 0;
+    let lastHudTick = 0;
     const loop = () => {
       const g = gameRef.current;
       const now = Date.now();
@@ -629,8 +643,8 @@ export default function App() {
         const dt = Math.min(80, Math.max(0, now - g.lastTick));
         g.lastTick = now;
         g.elapsedMs += dt;
+        let dirty = false;
 
-        // Sample compact ghost timeline every 2s
         if (g.elapsedMs - g.lastGhostSampleMs >= 2000 && g.ghostTimeline.length < 55) {
           g.lastGhostSampleMs = g.elapsedMs;
           g.ghostTimeline.push({ t: Math.round(g.elapsedMs), s: g.score });
@@ -645,11 +659,13 @@ export default function App() {
           if (g.activeEvent.remainingMs <= 0) {
             g.activeEvent = null;
             g.eventCooldownMs = 11000;
+            dirty = true;
           }
         } else if (g.elapsedMs > 9000) {
           g.eventCooldownMs -= dt;
           if (g.eventCooldownMs <= 0) {
             triggerDynamicEvent();
+            dirty = true;
           }
         }
 
@@ -667,6 +683,7 @@ export default function App() {
         const remaining = [];
         for (const p of g.prisms) {
           if (now - p.spawnAt >= p.ttl) {
+            dirty = true;
             if (p.kind !== 'void') {
               g.misses += 1;
               g.combo = 0;
@@ -714,12 +731,23 @@ export default function App() {
         if (g.spawnAcc >= interval && g.prisms.length < maxActive) {
           g.spawnAcc = 0;
           spawnPrism(now);
+          dirty = true;
           if (g.activeEvent?.id === 'double_spawn' && g.prisms.length < maxActive) {
             spawnPrism(now + 1);
           }
         }
 
-        syncHudFromRef(now);
+        // Only update React HUD on discrete events or 10Hz (100ms) timer ticks
+        if (dirty) {
+          syncHudFromRef(now);
+          lastHudTick = now;
+        } else if (now - lastHudTick >= 100) {
+          lastHudTick = now;
+          setTimeLeftMs(Math.max(0, g.timeLeftMs));
+          if (g.feverTimeLeft > 0) setFeverTimeLeft(Math.max(0, g.feverTimeLeft));
+          if (g.activeEvent) setActiveEventState({ ...g.activeEvent });
+        }
+
         saveActiveRunSnapshot(false);
       }
       rafId = requestAnimationFrame(loop);
@@ -727,7 +755,7 @@ export default function App() {
 
     rafId = requestAnimationFrame(loop);
     return () => cancelAnimationFrame(rafId);
-  }, [finalizeRun, spawnEffect, spawnPrism, syncHudFromRef, triggerDynamicEvent]);
+  }, [finalizeRun, saveActiveRunSnapshot, spawnEffect, spawnPrism, syncHudFromRef, triggerDynamicEvent]);
 
   const startGame = useCallback(
     (targetMode = mode, { isPortalRun = false } = {}) => {
@@ -1378,8 +1406,18 @@ export default function App() {
       : stats?.modeBests?.[mode] || 0;
 
   const comboMult = combo >= 20 ? 5 : combo >= 12 ? 3 : combo >= 5 ? 2 : 1;
-  const activeModeObj = MODE_OPTIONS.find((m) => m.id === mode);
-  const prismByCell = new Map(prisms.map((p) => [p.cell, p]));
+  const activeModeObj = useMemo(() => MODE_OPTIONS.find((m) => m.id === mode), [mode]);
+  const prismByCell = useMemo(() => new Map(prisms.map((p) => [p.cell, p])), [prisms]);
+  const effectsByCell = useMemo(() => {
+    const map = new Map();
+    for (const fx of effects) {
+      const list = map.get(fx.cell) || [];
+      list.push(fx);
+      map.set(fx.cell, list);
+    }
+    return map;
+  }, [effects]);
+  const openProfile = useCallback(() => setProfileOpen(true), []);
 
   return (
     <div
@@ -1566,14 +1604,13 @@ export default function App() {
               mode={mode}
               activeModeObj={activeModeObj}
               prismByCell={prismByCell}
-              nowTs={nowTs}
-              effects={effects}
+              effectsByCell={effectsByCell}
               keyHints={prefs.keyHints}
               keyMap={KEY_MAP}
               onCellAction={handleCellAction}
               onStart={startGame}
               onTogglePause={togglePause}
-              onOpenProfile={() => setProfileOpen(true)}
+              onOpenProfile={openProfile}
               score={score}
               hits={hits}
               maxCombo={maxCombo}

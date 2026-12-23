@@ -1,7 +1,7 @@
-import React from 'react';
+import React, { memo } from 'react';
 import { Heart, Sparkles, Skull, Zap, Music, Puzzle } from 'lucide-react';
 
-export function GameHud({
+export const GameHud = memo(function GameHud({
   score,
   combo,
   comboMult,
@@ -26,6 +26,12 @@ export function GameHud({
 }) {
   const showLives = mode === 'survival' || mode === 'one_life';
   const maxLives = mode === 'one_life' ? 1 : 3;
+  const feverRatio = feverActive
+    ? Math.max(0, Math.min(1, feverTimeLeft / feverDurationMs))
+    : Math.max(0, Math.min(1, feverCharge / 100));
+  const ghostRatio = ghostTargetScore > 0
+    ? Math.max(0, Math.min(1, score / Math.max(1, ghostTargetScore)))
+    : 0;
 
   return (
     <>
@@ -77,7 +83,6 @@ export function GameHud({
         </div>
       </div>
 
-      {/* Mode-specific & Dynamic Status Strip */}
       {(boss || activeEvent || (mode === 'puzzle' && puzzleObj) || mode === 'rhythm') && (
         <div className="live-banners">
           {boss && (
@@ -94,7 +99,7 @@ export function GameHud({
               <div className="boss-track">
                 <div
                   className="boss-fill"
-                  style={{ width: `${Math.max(0, (boss.hp / boss.maxHp) * 100)}%` }}
+                  style={{ transform: `scaleX(${Math.max(0, Math.min(1, boss.hp / boss.maxHp))})` }}
                 />
               </div>
             </div>
@@ -145,9 +150,7 @@ export function GameHud({
         <div className="fever-track">
           <div
             className={`fever-fill ${feverActive ? 'active' : ''}`}
-            style={{
-              width: `${feverActive ? (feverTimeLeft / feverDurationMs) * 100 : feverCharge}%`,
-            }}
+            style={{ transform: `scaleX(${feverRatio})` }}
           />
         </div>
       </div>
@@ -167,11 +170,11 @@ export function GameHud({
           <div className="fever-track">
             <div
               className="ghost-fill"
-              style={{ width: `${Math.min(100, (score / Math.max(1, ghostTargetScore)) * 100)}%` }}
+              style={{ transform: `scaleX(${ghostRatio})` }}
             />
           </div>
         </div>
       )}
     </>
   );
-}
+});

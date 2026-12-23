@@ -2,6 +2,8 @@
 
 A full-stack glassmorphic reflex & combo arcade game built with **React 19**, **Vite**, **Express 5**, and **SQLite** (`node:sqlite`).
 
+🎮 **Live Demo:** https://prism-rush-alpha.vercel.app
+
 ![Stack](https://img.shields.io/badge/Frontend-React%2019%20%2B%20Vite-38bdf8)
 ![Backend](https://img.shields.io/badge/Backend-Express%205-c084fc)
 ![Database](https://img.shields.io/badge/Database-SQLite%20(node%3Asqlite)-34d399)

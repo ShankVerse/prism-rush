@@ -1,5 +1,6 @@
 import React, { useCallback, useRef } from 'react';
 import { sound } from '../../utils/audio.js';
+import { triggerLightHaptic } from '../../utils/haptics.js';
 
 export function GlassButton({
   variant = 'secondary',
@@ -31,13 +32,7 @@ export function GlassButton({
     updatePointerHighlight(e);
     if (!disabled) {
       if (!silent) sound.playPop();
-      if (haptic && typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
-        try {
-          navigator.vibrate(10);
-        } catch {
-          // ignore vibration errors on restricted contexts
-        }
-      }
+      if (haptic) triggerLightHaptic();
     }
     onPointerDown?.(e);
   };

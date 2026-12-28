@@ -11,6 +11,8 @@ A full-stack **iOS Liquid Glass** reflex & combo arcade game built with **React 
 ![Desktop](https://img.shields.io/badge/Windows-Electron%2045-60a5fa)
 ![Mobile](https://img.shields.io/badge/Android-Capacitor-fbbf24)
 
+![Prism Rush Preview](assets/prism-rush-hero.jpg)
+
 ---
 
 ## Downloads

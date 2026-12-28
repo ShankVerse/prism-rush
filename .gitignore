@@ -11,3 +11,9 @@ npm-debug.log*
 release/
 *.exe
 *.apk
+.playwright-mcp/
+.agents/
+launch.json
+Thumbs.db
+*.log
+coverage/
